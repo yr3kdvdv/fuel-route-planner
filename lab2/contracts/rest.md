@@ -54,7 +54,7 @@ Planner запрашивает коридор **без** фильтра топл
 | `GET /v1/vehicle-models?make=&model=&year=` | внешний | фильтры | 200 `{"models": [{"model_id", "make", "model", "year", "engine", "fuel_type", "tank_l", "consumption_l_per_100km"}]}` | — |
 | `POST /v1/vehicles` | внешний | `{"model_id"}` или ручной `{"fuel_type", "tank_l", "consumption_l_per_100km", "label"}`; можно `model_id` + исправленные поля | 201 Vehicle (`vehicle_id`, поля, `source: "catalog|manual|catalog_edited"`) | 422 `consumption_l_per_100km ≤ 0`, `tank_l ≤ 0`; 404 `model_id` |
 | `GET /v1/vehicles/{id}`, `PATCH /v1/vehicles/{id}` | внешний, владелец | — / изменяемые поля | 200 Vehicle | 404 нет или чужой; 422 |
-| `POST /v1/range` | внешний через шлюз и внутренний (planner: сервисный токен + `X-On-Behalf-Of`) | `{"tank_l", "consumption_l_per_100km", "reserve_l", "fuel": {"fuel_l"} | {"fuel_pct"} | {"full_tank": true}, "distances_m": [200000, 285800]}` или `"vehicle_id"` вместо параметров автомобиля | 200 `{"fuel_l", "available_l", "range_m", "arrivals": [{"distance_m", "fuel_at_arrival_l", "reachable"}], "estimate": true, "display": {"range": "≈286 км"}}` | 404 `vehicle_not_found` — нет или чужой; 422 расход 0, топливо < 0 или > бака, два способа ввода топлива, резерв < 0 |
+| `POST /v1/range` | внешний через шлюз и внутренний (planner: сервисный токен + `X-On-Behalf-Of`) | `{"fuel_type", "tank_l", "consumption_l_per_100km", "reserve_l", "fuel": {"fuel_l"} | {"fuel_pct"} | {"full_tank": true}, "distances_m": [200000, 285800]}` или `"vehicle_id"` вместо параметров автомобиля (смешивать нельзя; planner при явном `vehicle` в своём запросе всегда передаёт `fuel_type`) | 200 `{"fuel_l", "available_l", "range_m", "arrivals": [{"distance_m", "fuel_at_arrival_l", "reachable"}], "estimate": true, "display": {"range": "≈286 км"}, "vehicle": {"vehicle_id", "fuel_type", "tank_l", "consumption_l_per_100km"}}` | 403 `on_behalf_not_allowed`; 404 `vehicle_not_found` — нет или чужой; 422 расход 0, топливо < 0 или > бака, два способа ввода топлива, резерв < 0 |
 
 **Владелец `vehicle_id`.** Для внешнего вызова это `sub` пользовательского JWT. Для внутреннего — `X-On-Behalf-Of`, и только при валидном сервисном токене. Внутренний вызов с `vehicle_id` без `X-On-Behalf-Of` — 400. Чужой профиль — скрывающий 404 `vehicle_not_found`, в логе `owner_mismatch`.
 
@@ -68,7 +68,7 @@ Planner запрашивает коридор **без** фильтра топл
 |---|---|---|---|---|
 | `POST /v1/plans` | внешний | см. ниже | 200 Plan | 404 `vehicle_not_found`; 422 ввод или `no_route`; 502 `routing_error`/`catalog_error`/`vehicle_error`/`partial_dependency_failure`; 504 `routing_timeout`/…/`partial_dependency_timeout` |
 | `GET /v1/plans/{id}` | внешний, владелец | — | 200 Plan | 404 нет или чужой |
-| `GET /internal/v1/plans/{id}` | внутренний (trip, с `X-On-Behalf-Of`) | — | 200 Plan + `route.geometry` и `offset_along_route_m` всех станций | 404 `plan_not_found` — нет или владелец ≠ `X-On-Behalf-Of` |
+| `GET /internal/v1/plans/{id}` | внутренний (trip, с `X-On-Behalf-Of`) | — | 200 InternalPlan: Plan + обязательные `route.geometry`, `offset_along_route_m` всех станций, `constraints {fuel_type, tank_l, consumption_l_per_100km, reserve_l, max_detour_min, timezone}`, `destination {lat, lon}` | 403 `on_behalf_not_allowed`; 404 `plan_not_found` — нет или владелец ≠ `X-On-Behalf-Of` |
 
 Асинхронный вход — StopMissed.v1, выход — PlanReady.v1 (см. [ADR 0002](../docs/adr/0002-recalculation.md)). Все вызовы planner → vehicle при пересчёте идут с `X-On-Behalf-Of = owner_sub` из события.
 
@@ -111,7 +111,7 @@ Planner запрашивает коридор **без** фильтра топл
 
 Пример `all_beyond_range` — 6 л: у всех бензиновых станций `below_reserve_at_arrival`, у части есть и вторая причина.
 
-`PlanReady.v1` повторяет эти правила и добавляет геометрию нового маршрута: `result.route.geometry_polyline` (encoded polyline, precision 5, от позиции снимка до финиша), `distance_m`, `duration_s`, а также `offset_along_route_m` у каждого кандидата и исключённой станции (по новой геометрии, станции позади — 0). Верхний `status` равен `ready` | `no_suitable_stations` | `failed`, отдельно идут `completeness` и `reason.code` из перечня схемы. `partial` без подходящих в асинхронном пути не публикуется, а считается неудачной попыткой: retry, после 3 попыток `failed`.
+`PlanReady.v1` повторяет эти правила (у кандидата обязательны `location`, `hours_status` только `open` или `unknown`) и добавляет геометрию нового маршрута: `result.route.geometry_polyline` (encoded polyline, precision 5, от позиции снимка до финиша), `distance_m`, `duration_s`, а также `offset_along_route_m` у каждого кандидата и исключённой станции (по новой геометрии, станции позади — 0). Верхний `status` равен `ready` | `no_suitable_stations` | `failed`, отдельно идут `completeness` и `reason.code` из перечня схемы. `partial` без подходящих в асинхронном пути не публикуется, а считается неудачной попыткой: retry, после 3 попыток `failed`.
 
 Примеры: [полный бак](examples/plans-post-full-tank.json), [25 л](examples/plans-post-25l.json), [19 л — ровно 5 л](examples/plans-post-19l-boundary.json), [подходящих нет](examples/plans-post-no-suitable.json), [422 бак](examples/plans-post-fuel-exceeds-tank-422.json), [404 чужой vehicle_id](examples/plans-post-foreign-vehicle-404.json), [504 routing](examples/plans-post-routing-timeout-504.json).
 
@@ -121,7 +121,7 @@ Planner запрашивает коридор **без** фильтра топл
 
 | Метод и путь | Кто | Вход | Выход | Ошибки |
 |---|---|---|---|---|
-| `POST /v1/trips` | внешний | `{"plan_id", "selected_station_id"?}` | 201 Trip (`route_version=1`, `status=active` или `awaiting_selection`) | 404 `plan_not_found` (нет или чужой — trip спрашивает planner с `X-On-Behalf-Of`); 422 станции нет среди `candidates`; 502/504 planner |
+| `POST /v1/trips` | внешний | `{"plan_id", "selected_station_id"?}` | 201 Trip, `route_version=1`; статус по правилу ниже: `awaiting_selection`, `active` или `no_suitable_stations` | 404 `plan_not_found` (нет или чужой — trip спрашивает planner с `X-On-Behalf-Of`); 422 станции нет среди `candidates`; 502/504 planner |
 | `PUT /v1/trips/{id}/selected-stop` | внешний, владелец | `{"station_id", "expected_route_version", "plan_id"?}` | 200 Trip, `status=active` | 404; 409 версия не совпала или статус не допускает; 422 станции нет в плане |
 | `POST /v1/trips/{id}/positions` | внешний, владелец | `{"seq", "lat", "lon", "accuracy_m", "recorded_at", "fuel_l_manual"?}` | 200 Trip (202, если начат пересчёт), `position_result`: `accepted|noise|duplicate`, `miss_counter` | 404; 409 поездка завершена; 422 координаты |
 | `POST /v1/trips/{id}/replan` | внешний, владелец | `{"expected_route_version"}` | 202 Trip, `route_version+1`, `status=replanning`, outbox StopMissed.v1 с `trigger=manual_retry` | 404; 409 версия не совпала или статус не `replan_failed`/`no_suitable_stations` |
@@ -145,9 +145,15 @@ Planner запрашивает коридор **без** фильтра топл
   - `null`, если кандидатов впереди нет: тогда автоматического пересчёта нет, а в `replan_failed` остаётся `POST /replan`.
   - Полное правило — [architecture.md, раздел 5](../docs/architecture.md#5-правило-пропуска-отклонение-и-фильтр-шума), сценарий — [раздел 6](../docs/architecture.md#6-трасса-трёх-gps-точек-и-поздний-ответ-учебная).
 - `position_result` и `miss_counter` — только в ответе на точку.
-- `candidates` — копия из применённого плана, кандидаты с `offset_along_route_m` (по геометрии текущей версии), `hours_text` и `explanation`.
+- `candidates` — копия из применённого плана, кандидаты с `location {lat, lon}`, `offset_along_route_m` (по геометрии текущей версии), `hours_text` и `explanation`.
 - `last_position`: `lat`, `lon`, `along_m`, `cross_track_m`, `recorded_at`.
-- `fuel_estimate_l`.
+- `fuel_estimate_l` — оценка: база — топливо из запроса плана для v1, `result.fuel_l` применённого PlanReady для следующих версий, минус расход по `along_m` текущей геометрии.
+- **Статус по статусу плана** — одно правило для `POST /v1/trips` и для применения PlanReady:
+  - `stop_required` без выбранной станции → `awaiting_selection`, `watch_station_id` = первый кандидат;
+  - `stop_required` с выбранной станцией → `active` («В пути»);
+  - `reachable_without_stop` → `active` («Топлива хватает до финиша»), `watch_station_id=null`, станции по пути только для просмотра, автопересчёта нет;
+  - `no_suitable_stations` → `no_suitable_stations`, доступен `POST /replan`;
+  - PlanReady `failed` → `replan_failed`.
 - `pending` при `replanning`: `route_version`, `since` (`pending_since`, выставляется при каждом повышении версии; сторож считает 120 с от него), `event_id` исходящего StopMissed, `behind_station_ids`.
 - `last_position` после применения плана перепроецируется на его геометрию. В примерах позиция снимка — начало новой геометрии, поэтому `along_m=0`.
 - `no_suitable_reason` (`code`, `message`) при `no_suitable_stations`.
@@ -156,7 +162,7 @@ Planner запрашивает коридор **без** фильтра топл
 
 | `status` | `display.status_text` |
 |---|---|
-| `active` | «В пути» |
+| `active` | «В пути», если выбрана станция; «Топлива хватает до финиша», если план `reachable_without_stop` и станция не выбрана |
 | `replanning` | «Идёт пересчёт» |
 | `awaiting_selection` | «Выберите АЗС» |
 | `no_suitable_stations` | «Подходящих АЗС нет» (плюс `display.reason_text`) |

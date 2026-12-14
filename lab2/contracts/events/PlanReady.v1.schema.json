@@ -46,7 +46,8 @@
     "attempt": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 3
+      "maximum": 3,
+      "description": "Номер попытки, никогда не больше 3. attempts_exhausted — tx1 нашёл брошенную строку processing с attempt=3 и просроченной арендой (planner трижды упал после tx1)."
     },
     "status": {
       "enum": [
@@ -296,7 +297,8 @@
         "vehicle_error",
         "partial_dependency_timeout",
         "partial_dependency_failure",
-        "no_route"
+        "no_route",
+        "attempts_exhausted"
       ]
     },
     "reason": {
@@ -448,6 +450,7 @@
         "rank",
         "station_id",
         "name",
+        "location",
         "offset_along_route_m",
         "distance_to_station_m",
         "arrival_at",
@@ -470,6 +473,27 @@
         "name": {
           "type": "string"
         },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lat",
+            "lon"
+          ],
+          "description": "Координаты станции, WGS 84.",
+          "properties": {
+            "lat": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "lon": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          }
+        },
         "offset_along_route_m": {
           "type": "number",
           "minimum": 0,
@@ -488,16 +512,18 @@
         "hours_status": {
           "enum": [
             "open",
-            "closed",
             "unknown"
-          ]
+          ],
+          "description": "График на момент прибытия. closed в кандидатах невозможен: закрытые к приезду станции уходят в excluded с closed_at_arrival. unknown ≠ open."
         },
         "hours_text": {
           "type": "string",
           "minLength": 1
         },
         "fuel_at_arrival_l": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "description": "Литры при прибытии, неокруглённые; ≥ reserve_l."
         },
         "detour_s": {
           "type": "number"
@@ -511,6 +537,22 @@
         "explanation": {
           "type": "string",
           "minLength": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "hours_status": {
+            "const": "unknown"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "warnings": {
+            "contains": {
+              "const": "hours_unknown"
+            }
+          }
         }
       }
     }

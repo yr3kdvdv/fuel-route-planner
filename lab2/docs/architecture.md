@@ -61,7 +61,7 @@ flowchart LR
 | catalog | bbox, радиус, коридор вдоль маршрута, фильтр по топливу и сети | `GET /v1/stations`, `GET /v1/stations/{id}` (внешние); `POST /internal/v1/stations/corridor`, `POST /internal/v1/stations/batch` (внутренние) | `catalog_db` + PostGIS: станции, координаты, топливо, сеть, `opening_hours`, IANA-зона | Зависит только от catalog_db. БД недоступна → 503 `database_unavailable` на всех операциях, `/ready`=503. Отказ import на поиск не влияет |
 | routing | Базовый путь, расстояние и время до АЗС, длительность пути через АЗС, объезд | `POST /internal/v1/routes`, `POST /internal/v1/detours` (внутренние) | Нет постоянной БД. Граф хранит OSRM снаружи | Вызывает OSRM (2.5 с). OSRM ошибка → 502 `osrm_error`, таймаут → 504 `osrm_timeout`, `/ready`=503 при недоступном OSRM |
 | vehicle | Справочник, профиль владельца, литры из процентов, запас хода, остаток при прибытии | `GET /v1/vehicle-models`, `POST/GET/PATCH /v1/vehicles…` (внешние); `POST /v1/range` (внешний и внутренний) | `vehicle_db`: модификации, профили (owner = `sub`) | Зависит только от vehicle_db. БД недоступна → 503, `/ready`=503 |
-| planner | Собирает данные, фильтрует, сортирует, объясняет; потребитель StopMissed.v1 | `POST /v1/plans`, `GET /v1/plans/{id}` (внешние); `GET /internal/v1/plans/{id}` | `planner_db`: планы, `plan_requests` с UNIQUE `(trip_id, route_version, event_type)`, где `event_type='StopMissed'`, outbox с UNIQUE `event_id` | Вызывает routing, vehicle, catalog. routing недоступен → 502 `routing_error` / 504 `routing_timeout`, **не** «АЗС нет»; vehicle или catalog — 502/504 с их кодом; planner_db недоступна → 503, `/ready`=503. Брокер недоступен → синхронные планы работают, `/ready`=200 (`checks.broker=down`), PlanReady копится в outbox |
+| planner | Собирает данные, фильтрует, сортирует, объясняет; потребитель StopMissed.v1 | `POST /v1/plans`, `GET /v1/plans/{id}` (внешние); `GET /internal/v1/plans/{id}` | `planner_db`: планы, `plan_requests` с UNIQUE `(trip_id, route_version, event_type)`, где `event_type='StopMissed'`, outbox с UNIQUE `event_id` и UNIQUE `(trip_id, route_version)` (один PlanReady на версию), аренда `lease_until` | Вызывает routing, vehicle, catalog. routing недоступен → 502 `routing_error` / 504 `routing_timeout`, **не** «АЗС нет»; vehicle или catalog — 502/504 с их кодом; planner_db недоступна → 503, `/ready`=503. Брокер недоступен → синхронные планы работают, `/ready`=200 (`checks.broker=down`), PlanReady копится в outbox |
 | trip | Поездка, выбранная АЗС, последняя точка, правила пропуска и отклонения, `route_version`; потребитель PlanReady.v1 | `POST /v1/trips`, `PUT /v1/trips/{id}/selected-stop`, `POST /v1/trips/{id}/positions`, `POST /v1/trips/{id}/replan`, `GET /v1/trips/{id}` | `trip_db`: поездки, точки, смещения станций применённого плана, `plan_applications` с UNIQUE `(trip_id, route_version)`, inbox `event_id`, outbox | Вызывает planner (`GET /internal/v1/plans/{id}`). planner недоступен → `POST /v1/trips` и `PUT /selected-stop` с новым планом 502/504; GPS принимается. Брокер недоступен → GPS принимается, StopMissed копится в outbox, `/ready`=200 (`checks.broker=down`), сторож 120 с даёт `replan_failed`. trip_db недоступна → 503, `/ready`=503 |
 
 Полные контракты — [OpenAPI](../contracts/openapi/), сводка — [rest.md](../contracts/rest.md), порты — [contracts/README.md, раздел 9](../contracts/README.md#9-openapi-и-учебные-порты).
@@ -126,6 +126,14 @@ sequenceDiagram
 - подходящих нет, а часть станций не проверена → 504 `partial_dependency_timeout` (причина — таймаут) или 502 `partial_dependency_failure` (причина — ошибка). `no_suitable_stations` при `partial` не выдаётся никогда.
 - чужой `vehicle_id` → vehicle отвечает скрывающим 404, planner — 404 `vehicle_not_found` ([пример](../contracts/examples/plans-post-foreign-vehicle-404.json)).
 
+**Откуда planner берёт параметры машины.**
+- **Запрос с `vehicle_id`.** Planner вызывает `POST /v1/range` с `vehicle_id` (сервисный токен `svc:planner` + `X-On-Behalf-Of`). vehicle проверяет владельца и возвращает запас хода и объект `vehicle {vehicle_id, fuel_type, tank_l, consumption_l_per_100km}` ([пример](../contracts/examples/range-post-on-behalf-200.json)).
+- **Запрос с явным `vehicle {…}`.** Planner всегда передаёт в `/v1/range` все параметры из своего запроса, включая `fuel_type`. Смешивать `vehicle_id` с параметрами схема запрещает. vehicle возвращает их же с `vehicle_id=null`, поэтому `vehicle.fuel_type` в ответе всегда заполнен.
+- **`timezone`** (IANA) planner кладёт в `constraints` плана, trip берёт её оттуда для снимка StopMissed.
+- **Как используются.** `fuel_type` — фильтр станций, `tank_l` — проверка «после полного бака хватит до финиша», `consumption_l_per_100km` — остаток при прибытии.
+- **Куда записываются.** Planner сохраняет их в плане как `constraints` вместе с `reserve_l`, `max_detour_min` и `destination`. Trip получает их из `GET /internal/v1/plans/{id}` ([пример](../contracts/examples/plans-get-internal-25l.json)) и копирует в снимок StopMissed.
+- **Чего нет.** `GET /v1/vehicles/{id}` для сервисного токена закрыт: лишний внутренний доступ к профилю не нужен.
+
 ## 3. Путь после пропуска (очередь)
 
 ```mermaid
@@ -149,9 +157,9 @@ sequenceDiagram
   MQ-->>RT: ack (publisher confirm)
   RT->>TDB: UPDATE outbox SET published_at
   MQ->>P: deliver StopMissed.v1 (manual ack)
-  P->>PDB: tx1 INSERT plan_requests (trip_id, 2, 'StopMissed') ON CONFLICT, attempt+1 только при status=processing
+  P->>PDB: tx1 INSERT plan_requests (trip_id, 2, 'StopMissed') ON CONFLICT, attempt+1 и lease_until=now()+15 с только при processing и истёкшем lease
   P->>P: расчёт (routing, vehicle, catalog по REST, X-On-Behalf-Of = owner_sub)
-  P->>PDB: tx2 план с геометрией + plan_requests.status=ready + INSERT outbox PlanReady.v1, COMMIT
+  P->>PDB: tx2 UPDATE plan_requests status=ready WHERE processing AND attempt=мой, план с геометрией, INSERT outbox PlanReady.v1, COMMIT
   P->>MQ: ACK StopMissed (только после COMMIT)
   RP->>MQ: publish PlanReady.v1, confirm
   MQ->>T: deliver PlanReady.v1
@@ -161,33 +169,78 @@ sequenceDiagram
   T-->>C: 200 status=awaiting_selection, route_version=2, варианты
 ```
 
-Топология (предложение): exchange `frp.events` (topic, durable); ключи `trip.stop_missed.v1`, `planner.plan_ready.v1`; очереди `planner.stop_missed.v1`, `trip.plan_ready.v1` (durable, сообщения persistent, prefetch 4); у каждой своя `.retry` (TTL, возврат в основную) и `.dlq`.
+Топология (предложение):
+- exchange `frp.events` (topic, durable), ключи `trip.stop_missed.v1`, `planner.plan_ready.v1`;
+- основные очереди `planner.stop_missed.v1`, `trip.plan_ready.v1` (durable, сообщения persistent, prefetch 4);
+- **`.retry`** — отдельная очередь без потребителей. Её `x-dead-letter-exchange` возвращает истёкшее сообщение в основную очередь. Повтор — это **явная публикация копии** в `.retry` с per-message `expiration`, затем ACK оригинала (копия публикуется с publisher confirm до ACK; дубль при сбое между ними снимает дедуп). Задержки: 5 с после attempt 1, 30 с после attempt 2, 5 с для ветки «аренда занята» (попытка не считается), 30 с при недоступной planner_db (попытка не считается);
+- **`.dlq`** — только для `reject(requeue=false)` неразбираемых сообщений: у основной очереди свой `x-dead-letter-exchange`, ведущий в `.dlq`.
 
 **Ключ дедупликации** — `(trip_id, route_version, event_type)` с `event_type='StopMissed'`, **без версии**. Ключ описывает бизнес-факт «пересчёт версии N после пропуска», а не формат сообщения. Если в переходный период придут и `StopMissed.v1`, и `StopMissed.v2` об одном пропуске, второе найдёт тот же ключ и пересчёта не будет.
 
-**tx1 у planner (М3).** `INSERT … ON CONFLICT (trip_id, route_version, event_type) DO UPDATE SET attempt = plan_requests.attempt + 1 WHERE plan_requests.status = 'processing' RETURNING …`. Если строка уже в конечном статусе (`ready`, `no_suitable_stations`, `failed`), `attempt` не меняется и расчёта нет. Planner сбрасывает `published_at = NULL` у **сохранённой** строки outbox с тем же `event_id` (UNIQUE `event_id`), relay публикует её повторно, затем ACK.
+**tx1 у planner — захват с арендой.** В `plan_requests` есть `lease_until`, LEASE = 15 с (учебное значение, больше бюджета расчёта 8 с).
+
+```sql
+INSERT INTO plan_requests (trip_id, route_version, event_type, status, attempt, lease_until)
+VALUES ($t, $v, 'StopMissed', 'processing', 1, now() + interval '15 s')
+ON CONFLICT (trip_id, route_version, event_type) DO UPDATE
+  SET attempt = plan_requests.attempt + 1, lease_until = now() + interval '15 s'
+  WHERE plan_requests.status = 'processing' AND plan_requests.lease_until < now()
+    AND plan_requests.attempt < 3
+RETURNING attempt;
+```
+
+Исходы tx1:
+- **Строка вернулась.** Этот экземпляр владеет попыткой `$my_attempt` и считает.
+- **0 строк, статус конечный** (`ready`, `no_suitable_stations`, `failed`). Расчёта нет, `attempt` не меняется. Planner сбрасывает `published_at = NULL` у сохранённой строки outbox, relay публикует её повторно, затем ACK.
+- **0 строк, `processing` со свежим `lease_until`.** Другой экземпляр считает прямо сейчас: копия в `.retry` с `expiration` 5 с без счёта попытки, ACK.
+- **0 строк, `processing`, аренда просрочена, `attempt = 3`.** Три экземпляра подряд упали после tx1. `attempt` не увеличивается, расчёта нет. Огороженно, в одной транзакции:
+
+  ```sql
+  UPDATE plan_requests SET status='failed', reason='attempts_exhausted'
+   WHERE <ключ> AND status='processing' AND attempt=3 AND lease_until < now();
+  -- 1 строка → INSERT outbox PlanReady failed, attempt=3, reason attempts_exhausted
+  ```
+
+  Затем ACK. Итог: `attempt` никогда не больше 3, брошенных строк `processing` не остаётся.
+
+**tx2 — fencing.** `UPDATE plan_requests SET status='ready', … WHERE trip_id=$t AND route_version=$v AND event_type='StopMissed' AND status='processing' AND attempt=$my_attempt`. Затем в той же транзакции план и строка outbox PlanReady.v1 (UNIQUE `(trip_id, route_version)` и UNIQUE `event_id`). Если обновилось 0 строк, аренду перехватил другой экземпляр: результат отбрасывается, лог `lost_lease`, ACK.
 
 **Применение у trip (М4).** `UPDATE trips SET status=…, plan_id=…, … WHERE trip_id=$t AND status='replanning' AND route_version=$v` и `INSERT plan_applications` в одной транзакции. 0 обновлённых строк — игнор и лог `stale_plan_ready` или `duplicate_plan_ready`, затем ACK. Сторож делает то же самое: `UPDATE trips SET status='replan_failed' WHERE trip_id=$t AND status='replanning' AND route_version=$v AND pending_since < now() - interval '120 s'`.
 
-**Геометрия нового плана.** PlanReady.v1 несёт `result.route`: `geometry_polyline` (encoded polyline, precision 5, от позиции снимка до финиша), `distance_m`, `duration_s`. У каждого кандидата и исключённой станции есть `offset_along_route_m` по этой геометрии. Станции позади получают 0. При применении trip в той же транзакции сохраняет геометрию и смещения как геометрию этой `route_version` и перепроецирует последнюю точку. Дальше `along_m` считается по ней, синхронного вызова planner нет. Если план к версии не применён (`replan_failed`), действует геометрия последнего применённого плана.
+**Геометрия нового плана.** PlanReady.v1 несёт `result.route`: `geometry_polyline` (encoded polyline, precision 5, от позиции снимка до финиша), `distance_m`, `duration_s`. У каждого кандидата и исключённой станции есть `offset_along_route_m` по этой геометрии. Станции позади получают 0. При применении trip в той же транзакции сохраняет геометрию и смещения как геометрию этой `route_version` и перепроецирует последнюю точку. Дальше `along_m` считается по ней, синхронного вызова planner нет. База оценки топлива `fuel_l_start` сбрасывается на `result.fuel_l` применённого PlanReady (снимок), иначе остаток откатился бы к старту v1. Если план к версии не применён (`replan_failed`), действуют геометрия и база топлива последнего применённого плана.
 
-**Отображение PlanReady в статус trip.** `ready` → `awaiting_selection`; `no_suitable_stations` → `no_suitable_stations` («Подходящих АЗС нет» + `reason`); `failed` → `replan_failed` («Не удалось рассчитать маршрут»).
+**Статус поездки по статусу плана — одно правило** для `POST /v1/trips` и для применения PlanReady:
+- `stop_required` без выбранной станции → `awaiting_selection`, `watch_station_id` = первый кандидат впереди;
+- `stop_required` с выбранной станцией → `active` («В пути»); бывает только при `POST /v1/trips` с `selected_station_id`, PlanReady станцию не выбирает;
+- `reachable_without_stop` → `active` («Топлива хватает до финиша»), `watch_station_id = null`. Станции по пути можно посмотреть, автоматического пересчёта нет;
+- `no_suitable_stations` → `no_suitable_stations`, доступен `POST /replan`;
+- PlanReady `failed` → `replan_failed`.
 
 **Повторы в planner.**
-- Ошибка или таймаут зависимости → attempt не удался, `nack` в `.retry` (TTL 5 с после первой попытки, 30 с после второй). На третьей неудаче planner атомарно пишет `status=failed` и PlanReady `failed`, `attempt=3`, затем ACK.
+- **Ошибка или таймаут зависимости** — попытка не удалась.
+  - При `attempt < 3` planner огороженно освобождает аренду: `UPDATE plan_requests SET lease_until=now() WHERE <ключ> AND status='processing' AND attempt=$my_attempt`. Затем публикует копию в `.retry` (`expiration` 5 с после attempt 1, 30 с после attempt 2) и делает ACK оригинала. Освобождение нужно, чтобы следующая доставка захватила строку сразу, не дожидаясь 15 с.
+  - На третьей неудаче запись `failed` огорожена тем же условием, что tx2: `UPDATE plan_requests SET status='failed', reason=$code WHERE <ключ> AND status='processing' AND attempt=$my_attempt`, плюс PlanReady `failed`, `attempt=3` в outbox в той же транзакции, затем ACK. 0 строк — аренду перехватили: `lost_lease`, ACK.
 - `completeness=partial` без подходящих станций считается неудачной попыткой и тоже уходит в retry. После третьей — `failed` с `partial_dependency_timeout` или `partial_dependency_failure`.
 - `no_route` — постоянная ошибка: сразу `failed`, без повторов.
-- planner_db недоступна (М10): записать попытку нельзя, поэтому `nack` в `.retry` (30 с) **без счёта попыток**, сообщение не теряется. Такой цикл может длиться дольше 120 с, водителя защищает сторож trip (`replan_failed`). Поздний результат после восстановления будет проигнорирован условным UPDATE.
-- Худшее время трёх попыток: 3 × 8 с + 5 с + 30 с = 59 с < 120 с сторожа.
+- planner_db недоступна (М10): записать попытку нельзя, поэтому копия в `.retry` с `expiration` 30 с **без счёта попыток**, ACK оригинала, сообщение не теряется. Такой цикл может длиться дольше 120 с, водителя защищает сторож trip (`replan_failed`). Поздний результат после восстановления будет проигнорирован условным UPDATE.
+- **Худшее время до `failed`** (без периода недоступности planner_db):
+
+  `T ≤ Σ_{k=1..3} max(B + d_k, LEASE + d_busy + R)`
+
+  Здесь `B = 8 с` — бюджет расчёта; `d_1 = 5 с`, `d_2 = 30 с`, `d_3 = 0` — задержки повтора; `LEASE = 15 с`; `d_busy = 5 с` — шаг повтора при занятой аренде; `R` — перезапуск planner после падения (учебно 10 с). Первое слагаемое — неудача зависимости, второе — падение после tx1.
+
+  Подстановка: `max(13, 30) + max(38, 30) + max(8, 30) = 30 + 38 + 30 = 98 с < 120 с` сторожа, плюс доли секунды на relay и доставку.
+
+  Только отказы зависимости: `8 + 5 + 8 + 30 + 8 = 59 с`. Только падения: `3 × 30 = 90 с`. Если `R` больше 21 с, худшее время превысит 120 с. Тогда раньше сработает сторож (`replan_failed`), а поздний `failed` будет проигнорирован условным UPDATE.
 
 ## 4. Статусы поездки
 
 | Из | Событие | В | route_version |
 |---|---|---|---|
-| — | `POST /v1/trips` без станции / со станцией | `awaiting_selection` / `active` | 1 |
-| `awaiting_selection`, `active` | `PUT /selected-stop` (станция из текущего плана) | `active` | без изменений |
+| — | `POST /v1/trips`: план `stop_required` без станции / `stop_required` со станцией / `reachable_without_stop` / `no_suitable_stations` | `awaiting_selection` (watch = первый кандидат) / `active` «В пути» / `active` «Топлива хватает до финиша» (watch = null) / `no_suitable_stations` | 1 |
+| `awaiting_selection`, `active` | `PUT /selected-stop` (станция из текущего плана; в том числе при `reachable_without_stop`, если водитель всё же хочет заехать) | `active` «В пути» | без изменений |
 | `active` | пропуск выбранной станции (раздел 5) | `replanning` | +1, `pending_since=now()` |
-| `replanning` | PlanReady `ready` / `no_suitable_stations` / `failed` | `awaiting_selection` / `no_suitable_stations` / `replan_failed` | без изменений |
+| `replanning` | PlanReady по тому же правилу: `stop_required` / `reachable_without_stop` / `no_suitable_stations` / `failed` | `awaiting_selection` / `active` «Топлива хватает до финиша» / `no_suitable_stations` / `replan_failed` | без изменений |
 | `replanning` | сторож: 120 с от `pending_since` | `replan_failed` | без изменений |
 | `replan_failed`, `no_suitable_stations` | `POST /replan` (`trigger=manual_retry`) | `replanning` | +1, `pending_since=now()` |
 | `awaiting_selection` | пропуск `watch_station_id`: первый кандидат проехан без выбора (раздел 5) | `replanning` | +1, `pending_since=now()` |
@@ -229,16 +282,16 @@ Trip хранит геометрию маршрута текущей `route_vers
   - сдвигает указатель на следующий кандидат впереди.
 
   Каждая станция срабатывает не больше одного раза: после срабатывания она в `behind_station_ids` и позади точки. Значит, автоматических пересчётов на один применённый план не больше, чем у него кандидатов.
-- **Кандидатов впереди нет** (или план `reachable_without_stop` без станций): `watch_station_id = null`, автоматического пересчёта нет. В `replan_failed` водитель видит «Не удалось рассчитать маршрут» и кнопку повтора `POST /replan`.
+- **Кандидатов впереди нет** или план `reachable_without_stop` (тогда статус `active` и слежения нет вовсе): `watch_station_id = null`, автоматического пересчёта нет. В `replan_failed` водитель видит «Не удалось рассчитать маршрут» и кнопку повтора `POST /replan`.
 - **Зачем в `awaiting_selection`.** Водитель проехал первый вариант, не выбрав его. Показанный список уже предлагает станцию позади, поэтому пересчёт запускается так же, как после пропуска выбранной.
 
 **Отклонение от маршрута (В4).** Подряд 2 принятые точки с `cross_track_m > 150`. Trip ставит `status=off_route` и StopMissed **не** публикует: `along_m` вне маршрута не имеет смысла, а пересчёт от старого маршрута был бы неверен. Принятый путь: клиент вызывает синхронный `POST /v1/plans` от текущей позиции до прежнего финиша, затем `PUT /v1/trips/{id}/selected-stop` с `plan_id`, `station_id` и `expected_route_version`. Trip получает план через `GET /internal/v1/plans/{id}` (с `X-On-Behalf-Of`), проверяет владельца, поднимает `route_version` и заменяет геометрию. `trip_id` сохраняется, поэтому клиент продолжает опрашивать ту же поездку. `POST /replan` из `off_route` запрещён (409).
 
-**Остаток топлива в точке** — оценка: `fuel_l_start − along_m / 1000 × l_per_100km / 100`, если водитель не прислал `fuel_l_manual` (тогда берётся ручное значение и отсчёт идёт от этой точки).
+**Остаток топлива в точке** — оценка: `fuel_l_start − along_m / 1000 × consumption_l_per_100km / 100`, где `along_m` — по геометрии текущей версии. `fuel_l_start` — топливо из запроса плана для v1 и `result.fuel_l` применённого PlanReady для следующих версий. Если водитель прислал `fuel_l_manual`, берётся ручное значение и отсчёт идёт от этой точки. В `active` без выбранной станции (`reachable_without_stop`) правило пропуска не применяется, отклонение — да.
 
 ## 6. Трасса трёх GPS-точек и поздний ответ (учебная)
 
-Вход: поездка из [примера 25 л](../contracts/examples/plans-post-25l.json) (`plan_id=4a5b…6c02`), выбрана `st-200` (`station_offset_m = 200 000`), старт 25 л в 08:00 +02:00, `l_per_100km = 7`, резерв 5 л, `max_detour_min = 10`, финиш на 400 000 м. Значения `along_m` и `cross_track_m` заданы как учебные результаты проекции, а не вычислены из координат.
+Вход: поездка из [примера 25 л](../contracts/examples/plans-post-25l.json) (`plan_id=4a5b…6c02`), выбрана `st-200` (`station_offset_m = 200 000`), старт 25 л в 08:00 +02:00, `consumption_l_per_100km = 7`, резерв 5 л, `max_detour_min = 10`, финиш на 400 000 м. Значения `along_m` и `cross_track_m` заданы как учебные результаты проекции, а не вычислены из координат.
 
 | Шаг | Вход | Проекция | Решение trip | trip.status / route_version | Идентификаторы |
 |---|---|---|---|---|---|
@@ -251,7 +304,7 @@ Trip хранит геометрию маршрута текущей `route_vers
 | E2 | PlanReady.v1 → trip | — | условный UPDATE для версии 2 прошёл, `plan_applications (trip, 2)`; геометрия v2 сохранена, P3 перепроецирована (`along_m=0`), `watch_station_id=st-240` (offset 38 500) | `awaiting_selection` / 2 | `event_id=c2d4e6f8-1a3b-4c5d-8e7f-9a0b1c2d3e04`, `plan_id=9e8d7c6b-…7c61` |
 | G | `GET /v1/trips/{id}` | — | клиент видит 2 варианта | `awaiting_selection` / 2 | новый `request_id` клиента |
 
-Снимок в StopMissed.v1: позиция P3, `fuel_l = 10.909` (25 − 201.3 × 0.07, оценка), цель — финиш, оставшийся путь 198 700 м, ограничения `reserve_l=5`, `max_detour_min=10`, `fuel_type=petrol`, `tank_l=50`, `l_per_100km=7`, пропущенная `st-200`, `source_plan_id`, `behind_station_ids`. Полные тела — [event-StopMissed.v1.json](../contracts/examples/event-StopMissed.v1.json), [event-PlanReady.v1.json](../contracts/examples/event-PlanReady.v1.json), [trips-positions-post-p3.json](../contracts/examples/trips-positions-post-p3.json), [trips-get-after-replan.json](../contracts/examples/trips-get-after-replan.json).
+Снимок в StopMissed.v1: позиция P3, `fuel_l = 10.909` (25 − 201.3 × 0.07, оценка), цель — финиш, оставшийся путь 198 700 м, ограничения `reserve_l=5`, `max_detour_min=10`, `fuel_type=petrol`, `tank_l=50`, `consumption_l_per_100km=7`, пропущенная `st-200`, `source_plan_id`, `behind_station_ids`. Полные тела — [event-StopMissed.v1.json](../contracts/examples/event-StopMissed.v1.json), [event-PlanReady.v1.json](../contracts/examples/event-PlanReady.v1.json), [trips-positions-post-p3.json](../contracts/examples/trips-positions-post-p3.json), [trips-get-after-replan.json](../contracts/examples/trips-get-after-replan.json).
 
 Результат от P3 (запас 84 414.29 м): `st-240` через 38 700 м, остаток 8.200 л, график неизвестен; `st-260` через 58 700 м, 6.800 л; `st-2858` через 84 500 м — 4.994 л < 5, исключена. `st-200` попала в коридор нового маршрута (1.3 км позади), но исключена по id с `behind_position`.
 
@@ -269,7 +322,7 @@ Trip хранит геометрию маршрута текущей `route_vers
 | W | 10:38:01 | сторож: 120 с без ответа | `UPDATE … WHERE status='replanning' AND route_version=2` → 1 строка | `replan_failed` / 2 | `last_error.code=replan_timeout` ([пример](../contracts/examples/trips-get-replan-failed.json)) |
 | P4 | 10:58:40 | along 240 350 ≥ 239 800 + 500 по **геометрии v1** (для v2 план не применён) | счётчик пропуска st-240 = 1 | `replan_failed` / 2 | — |
 | P5 | 10:59:00 | along 240 600, acc 9 м | счётчик 2 → пропуск st-240: версия 3, `replanning`, `pending_since=10:59:01`, StopMissed v3 (`source_plan_id` — план v1) (`behind_station_ids` + st-240, `fuel_l=8.158`) | `replanning` / 3 | StopMissed `a7b8…9c03` ([пример](../contracts/examples/event-StopMissed.v1-v3.json)), `request_id=6a1b…b006` |
-| E-v2 | 10:59:44 | planner ожил, посчитал v2 (attempt 2) → PlanReady v2 | `UPDATE … WHERE status='replanning' AND route_version=2`, а в строке 3 → **0 строк**: лог `stale_plan_ready`, ACK, поездка не меняется | `replanning` / 3 | PlanReady `f1a2…e7f8` ([пример](../contracts/examples/event-PlanReady.v1-stale-v2.json)) |
+| E-v2 | 10:59:44 | planner ожил, посчитал v2 (attempt 1: до остановки сообщение не было взято в работу) → PlanReady v2 со своим `plan_id=9e8d…7c64` (в основном сценарии v2 — другой план `…7c61`) | `UPDATE … WHERE status='replanning' AND route_version=2`, а в строке 3 → **0 строк**: лог `stale_plan_ready`, ACK, поездка не меняется | `replanning` / 3 | PlanReady `f1a2…e7f8` ([пример](../contracts/examples/event-PlanReady.v1-stale-v2.json)) |
 | E-v3 | 10:59:48 | PlanReady v3 | `… AND route_version=3` → 1 строка, `plan_applications (trip, 3)`, геометрия v3 от P5, `watch_station_id=st-260` ([итог](../contracts/examples/trips-get-v3-awaiting.json)) | `awaiting_selection` / 3 | PlanReady `b8c9…0d04` ([пример](../contracts/examples/event-PlanReady.v1-v3.json)), вариант st-260: 19 400 м, 6.800 л |
 | E-v3' | 10:59:50 | тот же PlanReady v3 повторно | inbox по `event_id` + условный UPDATE → 0 строк, лог `duplicate_plan_ready` | `awaiting_selection` / 3 | — |
 
@@ -317,7 +370,9 @@ sequenceDiagram
 | Сценарий | Что происходит | Ожидаемое состояние |
 |---|---|---|
 | planner упал после COMMIT tx2 до ACK | повторная доставка StopMissed; tx1 видит конечный статус, `attempt` не растёт, сохранённой строке outbox сбрасывается `published_at`, тот же `event_id` уходит снова | одна строка ключа, один план; trip отбрасывает дубль через inbox |
-| planner упал во время расчёта (до tx2) | повторная доставка, строка в `processing`, `attempt` 1 → 2, расчёт заново | повтор вычисления, допустимо |
+| planner упал во время расчёта (до tx2) | повторная доставка; пока `lease_until` свежий — копия в `.retry` (5 с) без счёта; после истечения tx1 захватывает: `attempt` 1 → 2, расчёт заново | повтор вычисления, допустимо |
+| planner трижды падает после tx1 | каждый раз строка остаётся `processing` с арендой; следующая доставка ждёт её истечения (копии в `.retry` по 5 с), затем захват `attempt` 2, 3; после третьего падения tx1 видит `attempt=3` и просроченную аренду | огороженно `status=failed`, `reason=attempts_exhausted`, PlanReady `failed` `attempt=3`, ACK; `attempt` не больше 3; trip → `replan_failed` |
+| два экземпляра planner получили одно сообщение (повторная доставка во время расчёта) | первый захватил аренду (`attempt=1`, `lease_until` +15 с); второй видит `processing` со свежим lease → копия в `.retry` (5 с) без счёта. Если первый не успел за 15 с, второй перехватывает (`attempt=2`); tx2 первого с `attempt=1` обновляет 0 строк → `lost_lease`, результат отброшен | одна строка `ready`, одна строка outbox (UNIQUE `(trip_id, route_version)`), один PlanReady |
 | relay trip опубликовал, но упал до `published_at` | StopMissed уйдёт второй раз с тем же `event_id` | planner: конфликт ключа → сохранённый результат; один план |
 | PlanReady пришёл дважды | inbox по `event_id`; при другом `event_id` условный UPDATE обновит 0 строк (статус уже не `replanning`), UNIQUE `plan_applications (trip_id, 2)` — вторая защита | одно применение, второе — лог `duplicate_plan_ready` |
 | запоздалый PlanReady для `route_version=1`, когда в trip уже 2 | условный UPDATE: 0 строк | игнор, лог `stale_plan_ready`, ACK |
@@ -325,7 +380,7 @@ sequenceDiagram
 | routing недоступен при пересчёте | attempt 1 и 2 через `.retry`; на 3-й PlanReady `failed`, `attempt=3` | trip `replan_failed`; клиент видит «Не удалось рассчитать маршрут» и может вызвать `POST /replan` |
 | часть объездов не посчитана, подходящих нет | неудачная попытка → retry; после 3 → `failed` `partial_dependency_*` | не выдаётся ложное «АЗС нет» |
 | все станции проверены, ни одна не подходит | PlanReady `no_suitable_stations`, `completeness=complete` | trip `no_suitable_stations`, текст «Подходящих АЗС нет» и причина |
-| planner_db недоступна | `nack` в `.retry` без счёта попыток | сторож через 120 с → `replan_failed`; поздний результат игнорируется |
+| planner_db недоступна | копия в `.retry` (30 с) без счёта попыток | сторож через 120 с → `replan_failed`; поздний результат игнорируется |
 | сообщение не проходит схему или неизвестная версия | reject без requeue → `.dlq`, лог с `event_id` | trip остаётся `replanning` до сторожа |
 | брокер недоступен долго | outbox копится в trip_db; сторож → `replan_failed` | водитель не ждёт бесконечно |
 | пропущенная станция снова предложена | trip передаёт `behind_station_ids`, planner исключает по id | `st-200` в `excluded` с `behind_position` |
@@ -346,7 +401,7 @@ sequenceDiagram
 ### 8.2 Пересчёт (к ADR 0002)
 
 - **Бюджет синхронного расчёта и таймауты** — раздел 2.
-- **Ключ, tx1/tx2, повторная публикация сохранённого outbox, условное применение, повторы, planner_db недоступна** — раздел 3.
+- **Ключ, tx1 с арендой `lease_until`, tx2 с fencing по `attempt`, повторная публикация сохранённого outbox, условное применение, повторы, planner_db недоступна** — раздел 3.
 - **Слежение `watch_station_id` и геометрия новой версии** — разделы 3 и 5.
 - **Сценарий «v2 при ожидании v3»** — раздел 6.
 - **Полная таблица отказов** — раздел 7.

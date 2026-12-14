@@ -40,6 +40,10 @@
           "rank": 1,
           "station_id": "st-260",
           "name": "Учебная АЗС 260",
+          "location": {
+            "lat": 45.25,
+            "lon": 26.9
+          },
           "offset_along_route_m": 19300,
           "distance_to_station_m": 19400,
           "arrival_at": "2026-12-15T11:14:30+02:00",

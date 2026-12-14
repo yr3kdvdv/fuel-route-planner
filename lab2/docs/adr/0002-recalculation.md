@@ -11,8 +11,9 @@
 - **Обычный расчёт — REST.** Цепочка `POST /v1/plans` → routing, vehicle, catalog, бюджет 8 с.
 - **Пропуск — очередь.** Trip в одной транзакции делает `route_version+1`, `replanning`, `pending_since=now()` и пишет StopMissed.v1 в outbox. Далее relay → RabbitMQ (publisher confirms) → planner.
 - **Planner.** Дедуп по UNIQUE `(trip_id, route_version, 'StopMissed')`. Результат вместе с геометрией нового маршрута и PlanReady.v1 пишется атомарно, ACK — после COMMIT.
+- **Аренда.** Захват с `lease_until` = 15 с; свежая аренда → копия в `.retry` (5 с) без счёта; tx2 с fencing `attempt=$my_attempt`; outbox PlanReady UNIQUE `(trip_id, route_version)`.
 - **Применение в trip.** Условный `UPDATE … WHERE status='replanning' AND route_version=$v`: применяется один раз и только к ожидающей версии. Клиент опрашивает `GET /v1/trips/{id}`.
-- **Повторы.** До 3 попыток (5 с, 30 с), затем PlanReady `failed`. Неразбираемые сообщения — в DLQ. Сторож через 120 с от `pending_since` ставит `replan_failed`.
+- **Повторы.** Копия в `.retry` с `expiration` 5 с / 30 с (через DLX обратно в основную очередь), ACK оригинала. Не больше 3 попыток, включая падения после tx1, затем огороженный PlanReady `failed`. Неразбираемые — `reject` в DLQ. Худшее время 98 с меньше сторожа 120 с от `pending_since`.
 
 ## Альтернатива
 

@@ -163,6 +163,11 @@
                             "type": "string",
                             "description": "IANA-зона станции.",
                             "minLength": 1
+                          },
+                          "distance_m": {
+                            "type": "number",
+                            "description": "Метры по прямой от точки запроса. Заполняется только при поиске по радиусу.",
+                            "minimum": 0
                           }
                         },
                         "required": [

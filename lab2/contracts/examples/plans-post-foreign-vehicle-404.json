@@ -29,6 +29,7 @@
   },
   "internal_calls": [
     {
+      "description": "Внутренний вызов planner → vehicle: сервисный токен svc:planner (в allowlist для X-On-Behalf-Of → vehicle), X-On-Behalf-Of = sub пользователя B. Профиль принадлежит A, поэтому скрывающий 404. Для своего профиля ответ 200 с объектом vehicle — см. range-post-on-behalf-200.json.",
       "request": {
         "method": "POST",
         "path": "/v1/range",

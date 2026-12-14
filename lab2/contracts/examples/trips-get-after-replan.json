@@ -40,6 +40,10 @@
           "rank": 1,
           "station_id": "st-240",
           "name": "Учебная АЗС 240",
+          "location": {
+            "lat": 45.4,
+            "lon": 27.0
+          },
           "offset_along_route_m": 38500,
           "distance_to_station_m": 38700,
           "arrival_at": "2026-12-15T11:05:00+02:00",
@@ -64,6 +68,10 @@
           "rank": 2,
           "station_id": "st-260",
           "name": "Учебная АЗС 260",
+          "location": {
+            "lat": 45.25,
+            "lon": 26.9
+          },
           "offset_along_route_m": 58600,
           "distance_to_station_m": 58700,
           "arrival_at": "2026-12-15T11:20:00+02:00",

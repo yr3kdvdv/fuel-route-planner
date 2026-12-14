@@ -3,7 +3,7 @@
   "info": {
     "title": "Fuel Route Planner · общие компоненты",
     "version": "1.0.0",
-    "description": "Общие схемы, ответы и схемы безопасности для шести сервисов.\n\n**Владелец.** Шлюз проверяет JWT пользователя (подпись, срок, aud). Сервис берёт владельца из `sub` проверенного токена. Поле `owner_id` в теле запрещено (400 `owner_id_forbidden`). Внутренние вызовы — сервисный токен; если действие от имени пользователя, добавляется `X-On-Behalf-Of: <sub>`, которому получатель доверяет только при валидном сервисном токене. Шлюз удаляет `X-On-Behalf-Of` из внешних запросов.\n\n**Внутренние пути.** Всё под `/internal/v1/*` — только сервисный токен, шлюз не публикует. Исключение — `POST /v1/range` у vehicle: внешний через шлюз (пользовательский токен) и внутренний для planner (сервисный токен, `X-On-Behalf-Of` обязателен при `vehicle_id`)."
+    "description": "Общие схемы, ответы и схемы безопасности для шести сервисов.\n\n**Владелец.** Шлюз проверяет JWT пользователя (подпись, срок, aud). Сервис берёт владельца из `sub` проверенного токена. Поле `owner_id` в теле запрещено (400 `owner_id_forbidden`). Внутренние вызовы — сервисный токен; если действие от имени пользователя, добавляется `X-On-Behalf-Of: <sub>`, которому получатель доверяет только при валидном сервисном токене. Шлюз удаляет `X-On-Behalf-Of` из внешних запросов.\n\n**Внутренние пути.** Всё под `/internal/v1/*` — только сервисный токен, шлюз не публикует. Исключение — `POST /v1/range` у vehicle: внешний через шлюз (пользовательский токен) и внутренний для planner (сервисный токен, `X-On-Behalf-Of` обязателен при `vehicle_id`).\n\n**Allowlist `X-On-Behalf-Of`.** Заголовок принимается только от сервисных `sub` из конфигурации `ON_BEHALF_ALLOWED_CALLERS`: `svc:planner` → vehicle, `svc:trip` → planner. Остальные сервисные токены с этим заголовком получают 403 `on_behalf_not_allowed`. Реализация — B1."
   },
   "paths": {},
   "components": {
@@ -41,7 +41,7 @@
           "type": "string",
           "minLength": 1
         },
-        "description": "sub пользователя, от имени которого действует сервис. Доверяется только при сервисном токене."
+        "description": "sub пользователя, от имени которого действует сервис. Доверяется только при сервисном токене из allowlist ON_BEHALF_ALLOWED_CALLERS (svc:trip → planner), иначе 403 on_behalf_not_allowed."
       },
       "XOnBehalfOfOptional": {
         "name": "X-On-Behalf-Of",
@@ -51,7 +51,7 @@
           "type": "string",
           "minLength": 1
         },
-        "description": "Обязателен для внутреннего вызова с vehicle_id. С пользовательским токеном игнорируется."
+        "description": "Обязателен для внутреннего вызова с vehicle_id. Принимается только от svc:planner (allowlist ON_BEHALF_ALLOWED_CALLERS), иначе 403 on_behalf_not_allowed. С пользовательским токеном игнорируется."
       }
     },
     "headers": {
@@ -234,6 +234,7 @@
               "model_not_found",
               "no_route",
               "not_ready",
+              "on_behalf_not_allowed",
               "on_behalf_of_required",
               "osrm_error",
               "osrm_timeout",
@@ -429,7 +430,7 @@
         }
       },
       "Forbidden": {
-        "description": "Токен верный, но нет роли для операции (например, `POST /v1/imports` без `admin`). Не используется для чужих ресурсов.",
+        "description": "Токен верный, но нет роли для операции (например, `POST /v1/imports` без `admin`) или сервису не разрешён `X-On-Behalf-Of` (`on_behalf_not_allowed`). Не используется для чужих ресурсов.",
         "headers": {
           "X-Request-ID": {
             "$ref": "#/components/headers/XRequestId"
@@ -449,7 +450,8 @@
                     },
                     "code": {
                       "enum": [
-                        "forbidden_role"
+                        "forbidden_role",
+                        "on_behalf_not_allowed"
                       ]
                     }
                   }

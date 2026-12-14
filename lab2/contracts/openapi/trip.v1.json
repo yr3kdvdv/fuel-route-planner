@@ -20,7 +20,7 @@
       "post": {
         "operationId": "createTrip",
         "summary": "Создать поездку из плана",
-        "description": "trip запрашивает план у planner (GET /internal/v1/plans/{id}, X-On-Behalf-Of).",
+        "description": "trip запрашивает план у planner (GET /internal/v1/plans/{id}, X-On-Behalf-Of). Одно правило для POST /v1/trips и применения PlanReady: stop_required без выбранной станции → awaiting_selection, watch_station_id = первый кандидат; stop_required с выбранной станцией → active («В пути»); reachable_without_stop → active («Топлива хватает до финиша», watch_station_id=null, автопересчёта нет); no_suitable_stations → no_suitable_stations (доступен POST /replan); PlanReady failed → replan_failed.",
         "tags": [
           "trip"
         ],
@@ -46,6 +46,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Trip"
+                },
+                "examples": {
+                  "trips-post-create-25l": {
+                    "summary": "trips-post-create-25l",
+                    "description": "Учебный пример. Поездка из плана 25 л (stop_required) сразу с выбранной st-200 → active, «В пути», watch_station_id=null. Без selected_station_id было бы awaiting_selection с watch = первый кандидат st-170. Trip взял план через GET /internal/v1/plans/{id}.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "active",
+                      "route_version": 1,
+                      "selected_station_id": "st-200",
+                      "missed_station_id": null,
+                      "watch_station_id": null,
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                      "applied_event_id": null,
+                      "last_position": null,
+                      "fuel_estimate_l": 25,
+                      "pending": null,
+                      "no_suitable_reason": null,
+                      "candidates": [],
+                      "last_error": null,
+                      "display": {
+                        "status_text": "В пути"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-post-create-25l.json#/response/body"
+                  },
+                  "trips-post-create-full-tank": {
+                    "summary": "trips-post-create-full-tank",
+                    "description": "Учебный пример. Поездка из плана с полным баком (reachable_without_stop) без выбора → active, «Топлива хватает до финиша», watch_station_id=null: автоматического пересчёта нет, станции по пути можно посмотреть в плане.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e14",
+                      "status": "active",
+                      "route_version": 1,
+                      "selected_station_id": null,
+                      "missed_station_id": null,
+                      "watch_station_id": null,
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c01",
+                      "applied_event_id": null,
+                      "last_position": null,
+                      "fuel_estimate_l": 50,
+                      "pending": null,
+                      "no_suitable_reason": null,
+                      "candidates": [],
+                      "last_error": null,
+                      "display": {
+                        "status_text": "Топлива хватает до финиша"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-post-create-full-tank.json#/response/body"
+                  }
                 }
               }
             }
@@ -90,6 +140,25 @@
                 "required": [
                   "plan_id"
                 ]
+              },
+              "examples": {
+                "trips-post-create-25l": {
+                  "summary": "trips-post-create-25l",
+                  "description": "Учебный пример. Поездка из плана 25 л (stop_required) сразу с выбранной st-200 → active, «В пути», watch_station_id=null. Без selected_station_id было бы awaiting_selection с watch = первый кандидат st-170. Trip взял план через GET /internal/v1/plans/{id}.",
+                  "value": {
+                    "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                    "selected_station_id": "st-200"
+                  },
+                  "x-source-file": "../examples/trips-post-create-25l.json#/request/body"
+                },
+                "trips-post-create-full-tank": {
+                  "summary": "trips-post-create-full-tank",
+                  "description": "Учебный пример. Поездка из плана с полным баком (reachable_without_stop) без выбора → active, «Топлива хватает до финиша», watch_station_id=null: автоматического пересчёта нет, станции по пути можно посмотреть в плане.",
+                  "value": {
+                    "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c01"
+                  },
+                  "x-source-file": "../examples/trips-post-create-full-tank.json#/request/body"
+                }
               }
             }
           }
@@ -206,6 +275,10 @@
                           "rank": 1,
                           "station_id": "st-240",
                           "name": "Учебная АЗС 240",
+                          "location": {
+                            "lat": 45.4,
+                            "lon": 27.0
+                          },
                           "offset_along_route_m": 38500,
                           "distance_to_station_m": 38700,
                           "arrival_at": "2026-12-15T11:05:00+02:00",
@@ -230,6 +303,10 @@
                           "rank": 2,
                           "station_id": "st-260",
                           "name": "Учебная АЗС 260",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
                           "offset_along_route_m": 58600,
                           "distance_to_station_m": 58700,
                           "arrival_at": "2026-12-15T11:20:00+02:00",
@@ -353,6 +430,10 @@
                           "rank": 1,
                           "station_id": "st-260",
                           "name": "Учебная АЗС 260",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
                           "offset_along_route_m": 19300,
                           "distance_to_station_m": 19400,
                           "arrival_at": "2026-12-15T11:14:30+02:00",
@@ -995,7 +1076,8 @@
               "replan_failed",
               "off_route",
               "completed"
-            ]
+            ],
+            "description": "Одно правило для POST /v1/trips и применения PlanReady: stop_required без выбранной станции → awaiting_selection, watch_station_id = первый кандидат; stop_required с выбранной станцией → active («В пути»); reachable_without_stop → active («Топлива хватает до финиша», watch_station_id=null, автопересчёта нет); no_suitable_stations → no_suitable_stations (доступен POST /replan); PlanReady failed → replan_failed."
           },
           "route_version": {
             "type": "integer",
@@ -1109,7 +1191,7 @@
           },
           "fuel_estimate_l": {
             "type": "number",
-            "description": "Литры, оценка.",
+            "description": "Литры, оценка: база — fuel_l снимка применённого PlanReady (для v1 — топливо из запроса плана) минус расход по along_m текущей геометрии.",
             "minimum": 0
           },
           "pending": {
@@ -1204,6 +1286,9 @@
                   "description": "Метры вдоль геометрии текущей route_version.",
                   "minimum": 0
                 },
+                "location": {
+                  "$ref": "common.v1.json#/components/schemas/Point"
+                },
                 "distance_to_station_m": {
                   "type": "number",
                   "description": "Метры по дороге от текущей позиции.",
@@ -1286,6 +1371,7 @@
                 "station_id",
                 "name",
                 "offset_along_route_m",
+                "location",
                 "distance_to_station_m",
                 "arrival_at",
                 "timezone",
@@ -1316,7 +1402,8 @@
                       "partial_dependency_timeout",
                       "partial_dependency_failure",
                       "no_route",
-                      "replan_timeout"
+                      "replan_timeout",
+                      "attempts_exhausted"
                     ]
                   },
                   "message": {
@@ -1341,6 +1428,7 @@
               "status_text": {
                 "enum": [
                   "В пути",
+                  "Топлива хватает до финиша",
                   "Идёт пересчёт",
                   "Выберите АЗС",
                   "Подходящих АЗС нет",
@@ -1392,7 +1480,10 @@
                 "display": {
                   "properties": {
                     "status_text": {
-                      "const": "В пути"
+                      "enum": [
+                        "В пути",
+                        "Топлива хватает до финиша"
+                      ]
                     }
                   }
                 }
@@ -1515,6 +1606,79 @@
                       "const": "Поездка завершена"
                     }
                   }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "active"
+                },
+                "selected_station_id": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "status",
+                "selected_station_id"
+              ]
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Топлива хватает до финиша"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "active"
+                },
+                "selected_station_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "selected_station_id"
+              ]
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "В пути"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "awaiting_selection"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "selected_station_id": {
+                  "type": "null"
                 }
               }
             }

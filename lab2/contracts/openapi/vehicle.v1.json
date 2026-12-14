@@ -635,6 +635,44 @@
                       "required": [
                         "range"
                       ]
+                    },
+                    "vehicle": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "vehicle_id": {
+                          "oneOf": [
+                            {
+                              "$ref": "common.v1.json#/components/schemas/Uuid"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "null, если параметры переданы явно."
+                        },
+                        "fuel_type": {
+                          "$ref": "common.v1.json#/components/schemas/FuelType",
+                          "description": "Из профиля (vehicle_id) или из запроса. Всегда заполнен."
+                        },
+                        "tank_l": {
+                          "type": "number",
+                          "description": "Литры, объём бака.",
+                          "exclusiveMinimum": 0
+                        },
+                        "consumption_l_per_100km": {
+                          "type": "number",
+                          "description": "Литры на 100 км.",
+                          "exclusiveMinimum": 0
+                        }
+                      },
+                      "required": [
+                        "vehicle_id",
+                        "fuel_type",
+                        "tank_l",
+                        "consumption_l_per_100km"
+                      ],
+                      "description": "Параметры автомобиля, по которым сделан расчёт. Planner берёт отсюда fuel_type и tank_l."
                     }
                   },
                   "required": [
@@ -643,8 +681,43 @@
                     "range_m",
                     "arrivals",
                     "estimate",
-                    "display"
+                    "display",
+                    "vehicle"
                   ]
+                },
+                "examples": {
+                  "range-post-on-behalf-200": {
+                    "summary": "range-post-on-behalf-200",
+                    "description": "Учебный пример внутреннего вызова planner → vehicle для своего профиля (пользователь A). Сервисный токен svc:planner + X-On-Behalf-Of. Ответ несёт объект vehicle: из него planner берёт fuel_type (фильтр станций), tank_l (дозаправка до полного бака) и consumption_l_per_100km и кладёт их в constraints плана.",
+                    "value": {
+                      "fuel_l": 25,
+                      "available_l": 20,
+                      "range_m": 285714.2857142857,
+                      "arrivals": [
+                        {
+                          "distance_m": 200000,
+                          "fuel_at_arrival_l": 11.0,
+                          "reachable": true
+                        },
+                        {
+                          "distance_m": 285800,
+                          "fuel_at_arrival_l": 4.994,
+                          "reachable": false
+                        }
+                      ],
+                      "estimate": true,
+                      "display": {
+                        "range": "≈286 км"
+                      },
+                      "vehicle": {
+                        "vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e80",
+                        "fuel_type": "petrol",
+                        "tank_l": 50,
+                        "consumption_l_per_100km": 7
+                      }
+                    },
+                    "x-source-file": "../examples/range-post-on-behalf-200.json#/response/body"
+                  }
                 }
               }
             },
@@ -659,6 +732,9 @@
           },
           "401": {
             "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "common.v1.json#/components/responses/Forbidden"
           },
           "422": {
             "$ref": "common.v1.json#/components/responses/Unprocessable"
@@ -746,6 +822,9 @@
                       "minimum": 0
                     }
                   },
+                  "fuel_type": {
+                    "$ref": "common.v1.json#/components/schemas/FuelType"
+                  },
                   "tank_l": {
                     "type": "number",
                     "description": "Литры, объём бака.",
@@ -768,16 +847,25 @@
                   {
                     "required": [
                       "vehicle_id"
-                    ]
+                    ],
+                    "properties": {
+                      "fuel_type": false,
+                      "tank_l": false,
+                      "consumption_l_per_100km": false
+                    }
                   },
                   {
                     "required": [
+                      "fuel_type",
                       "tank_l",
                       "consumption_l_per_100km"
-                    ]
+                    ],
+                    "properties": {
+                      "vehicle_id": false
+                    }
                   }
                 ],
-                "description": "Либо vehicle_id (проверка владельца), либо параметры автомобиля."
+                "description": "Либо vehicle_id (проверка владельца), либо параметры автомобиля вместе с fuel_type. Planner при явном vehicle в своём запросе всегда передаёт fuel_type."
               },
               "examples": {
                 "plans-post-foreign-vehicle-404": {
@@ -792,6 +880,22 @@
                     "distances_m": []
                   },
                   "x-source-file": "../examples/plans-post-foreign-vehicle-404.json#/internal_calls/0/request/body"
+                },
+                "range-post-on-behalf-200": {
+                  "summary": "range-post-on-behalf-200",
+                  "description": "Учебный пример внутреннего вызова planner → vehicle для своего профиля (пользователь A). Сервисный токен svc:planner + X-On-Behalf-Of. Ответ несёт объект vehicle: из него planner берёт fuel_type (фильтр станций), tank_l (дозаправка до полного бака) и consumption_l_per_100km и кладёт их в constraints плана.",
+                  "value": {
+                    "vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e80",
+                    "fuel": {
+                      "fuel_l": 25
+                    },
+                    "reserve_l": 5,
+                    "distances_m": [
+                      200000,
+                      285800
+                    ]
+                  },
+                  "x-source-file": "../examples/range-post-on-behalf-200.json#/request/body"
                 }
               }
             }

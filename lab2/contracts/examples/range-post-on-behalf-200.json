@@ -1,0 +1,59 @@
+{
+  "example": "range-post-on-behalf-200",
+  "description": "Учебный пример внутреннего вызова planner → vehicle для своего профиля (пользователь A). Сервисный токен svc:planner + X-On-Behalf-Of. Ответ несёт объект vehicle: из него planner берёт fuel_type (фильтр станций), tank_l (дозаправка до полного бака) и consumption_l_per_100km и кладёт их в constraints плана.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/range",
+    "headers": {
+      "Authorization": "Bearer <service-token-planner>",
+      "Content-Type": "application/json",
+      "X-On-Behalf-Of": "user-a-demo",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d12"
+    },
+    "body": {
+      "vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e80",
+      "fuel": {
+        "fuel_l": 25
+      },
+      "reserve_l": 5,
+      "distances_m": [
+        200000,
+        285800
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d12"
+    },
+    "body": {
+      "fuel_l": 25,
+      "available_l": 20,
+      "range_m": 285714.2857142857,
+      "arrivals": [
+        {
+          "distance_m": 200000,
+          "fuel_at_arrival_l": 11.0,
+          "reachable": true
+        },
+        {
+          "distance_m": 285800,
+          "fuel_at_arrival_l": 4.994,
+          "reachable": false
+        }
+      ],
+      "estimate": true,
+      "display": {
+        "range": "≈286 км"
+      },
+      "vehicle": {
+        "vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e80",
+        "fuel_type": "petrol",
+        "tank_l": 50,
+        "consumption_l_per_100km": 7
+      }
+    }
+  }
+}
