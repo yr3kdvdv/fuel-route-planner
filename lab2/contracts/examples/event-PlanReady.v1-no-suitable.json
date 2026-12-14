@@ -15,14 +15,53 @@
     "fuel_l": 6.4,
     "reserve_l": 5,
     "range_m": 20000.0,
+    "route": {
+      "geometry_polyline": "gzyuGgj}dDftv@f|c@nh\\~oR~oR~rN~flCjckC",
+      "distance_m": 198700,
+      "duration_s": 8640
+    },
     "candidates": [],
     "excluded": [
-      {"station_id": "st-200", "reasons": ["behind_position"], "explanation": "Позади текущей позиции: в behind_station_ids события StopMissed (правило В1)."},
-      {"station_id": "st-240", "reasons": ["below_reserve_at_arrival"], "distance_to_station_m": 38700, "fuel_at_arrival_l": 3.691},
-      {"station_id": "st-260", "reasons": ["below_reserve_at_arrival"], "distance_to_station_m": 58700, "fuel_at_arrival_l": 2.291},
-      {"station_id": "st-2858", "reasons": ["below_reserve_at_arrival"], "distance_to_station_m": 84500, "fuel_at_arrival_l": 0.485}
+      {
+        "station_id": "st-200",
+        "reasons": [
+          "behind_position"
+        ],
+        "offset_along_route_m": 0,
+        "explanation": "Позади текущей позиции: в behind_station_ids события StopMissed (правило В1)."
+      },
+      {
+        "station_id": "st-240",
+        "reasons": [
+          "below_reserve_at_arrival"
+        ],
+        "offset_along_route_m": 38500,
+        "distance_to_station_m": 38700,
+        "fuel_at_arrival_l": 3.691
+      },
+      {
+        "station_id": "st-260",
+        "reasons": [
+          "below_reserve_at_arrival"
+        ],
+        "offset_along_route_m": 58600,
+        "distance_to_station_m": 58700,
+        "fuel_at_arrival_l": 2.291
+      },
+      {
+        "station_id": "st-2858",
+        "reasons": [
+          "below_reserve_at_arrival"
+        ],
+        "offset_along_route_m": 84300,
+        "distance_to_station_m": 84500,
+        "fuel_at_arrival_l": 0.485
+      }
     ],
     "unchecked_station_ids": []
   },
-  "reason": {"code": "all_beyond_range", "message": "Все станции впереди дальше запаса хода с учётом резерва 5 л."}
+  "reason": {
+    "code": "all_beyond_range",
+    "message": "Все станции впереди дальше запаса хода с учётом резерва 5 л."
+  }
 }

@@ -1,0 +1,44 @@
+{
+  "event_id": "a7b8c9d0-e1f2-4a3b-8c4d-5e6f7a8b9c03",
+  "event_type": "StopMissed.v1",
+  "occurred_at": "2026-12-15T10:59:01+02:00",
+  "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+  "route_version": 3,
+  "request_id": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb006",
+  "owner_sub": "user-a-demo",
+  "trigger": "stop_missed",
+  "missed_station_id": "st-240",
+  "source_plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+  "behind_station_ids": [
+    "st-100",
+    "st-120",
+    "st-150",
+    "st-170",
+    "st-200",
+    "st-240"
+  ],
+  "position": {
+    "lat": 45.392,
+    "lon": 26.993,
+    "accuracy_m": 9,
+    "recorded_at": "2026-12-15T10:59:00+02:00",
+    "along_m": 240600
+  },
+  "fuel": {
+    "fuel_l": 8.158,
+    "source": "estimated"
+  },
+  "destination": {
+    "lat": 44.4268,
+    "lon": 26.1025
+  },
+  "remaining_route_distance_m": 159400,
+  "constraints": {
+    "fuel_type": "petrol",
+    "tank_l": 50,
+    "consumption_l_per_100km": 7,
+    "reserve_l": 5,
+    "max_detour_min": 10,
+    "timezone": "Europe/Bucharest"
+  }
+}

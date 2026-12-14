@@ -61,11 +61,11 @@
         "string",
         "null"
       ],
-      "description": "Обязателен при trigger=stop_missed."
+      "description": "Станция, пропуск которой вызвал событие: выбранная водителем (active) или наблюдаемая watch_station_id (awaiting_selection, replanning, replan_failed). Обязательна при trigger=stop_missed, null при manual_retry."
     },
     "source_plan_id": {
       "$ref": "#/$defs/uuid",
-      "description": "План, применённый к предыдущей route_version; из него trip взял смещения станций."
+      "description": "Последний применённый план. Из него trip взял геометрию, по которой посчитан position.along_m, и смещения станций для behind_station_ids."
     },
     "behind_station_ids": {
       "type": "array",
@@ -105,7 +105,8 @@
         },
         "along_m": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Метры вдоль геометрии последнего применённого плана (source_plan_id)."
         }
       }
     },

@@ -1,20 +1,22 @@
 # REST шести сервисов · v1
 
-Общие правила (единицы, округление, ошибки, доступ, `X-On-Behalf-Of`, `X-Request-ID`, `/health`, `/ready`) — в [README.md](README.md). Здесь — операции.
+**Источник истины — OpenAPI 3.1** в [openapi/](openapi/): `common.v1.json` и по файлу на сервис. Этот документ — человекочитаемое резюме. При расхождении прав OpenAPI, а этот файл исправляется в том же PR. Общие правила (единицы, округление, ошибки, доступ, `X-On-Behalf-Of`, `X-Request-ID`, `/health`, `/ready`, порты) — в [README.md](README.md).
 
 - «Внешний» — вызывается клиентом через шлюз с пользовательским токеном.
-- «Внутренний» — только между сервисами с сервисным токеном, шлюз его не публикует. Если вызов делается ради пользователя, к нему добавляется `X-On-Behalf-Of: <sub>`.
+- «Внутренний» — только между сервисами с сервисным токеном. Все такие пути начинаются с `/internal/v1/`, шлюз их не публикует. Если вызов делается ради пользователя, к нему добавляется `X-On-Behalf-Of: <sub>`.
+- Единственное исключение — `POST /v1/range` у vehicle. Он внешний (через шлюз, пользовательский токен, владелец = `sub`) и одновременно внутренний для planner (напрямую, сервисный токен, `X-On-Behalf-Of` обязателен при `vehicle_id`, иначе 400 `on_behalf_of_required`).
 - Все ответы содержат заголовок `X-Request-ID`. Ошибки 401, 503 и 400 возможны везде и в таблицах не повторяются.
-- OpenAPI каждого сервиса создаётся в B1–B6 и должен совпадать с этим документом.
 
 ## import
 
 | Метод и путь | Кто | Вход | Выход | Ошибки |
 |---|---|---|---|---|
 | `POST /v1/imports` | внешний, роль `admin` | `{"region": "romania", "source": "geofabrik", "source_url": "…/romania-latest.osm.pbf"}` | 202 `{"import_id", "status": "queued"}` | 403 нет роли; 409 импорт региона уже идёт; 422 неизвестный регион |
-| `GET /v1/imports/{id}` | внешний, роль `admin` | — | 200 `{"import_id", "region", "status": "queued|running|succeeded|failed", "source_checksum", "stats": {"seen", "created", "updated", "unchanged", "invalid"}, "finished_at"}` | 403; 404 |
+| `GET /v1/imports/{id}` | внешний, роль `admin` | — | 200 `{"import_id", "region", "status": "queued|running|succeeded|delivery_failed|failed", "source_checksum", "stats": {"seen", "created", "updated", "unchanged", "invalid", "delivered"}, "delivery_attempts", "last_error", "created_at", "finished_at"}` | 403; 404 |
 
-Повтор той же выгрузки (тот же `source_checksum`) даёт `created=0`, `updated=0`. Ключ станции — `(osm_type, osm_id)`. Изменения передаются в catalog пачками через `POST /internal/v1/stations/batch`. Отказ catalog → задание `failed` с причиной, повтор задания безопасен.
+Повтор той же выгрузки (тот же `source_checksum`) даёт `created=0`, `updated=0`. Ключ станции — `(osm_type, osm_id)`. Изменения передаются в catalog пачками через `POST /internal/v1/stations/batch`. Отказ catalog → задание `delivery_failed` с повтором поставки, своя БД цела. Повтор безопасен: catalog идемпотентен по `(osm_type, osm_id)`. `failed` — ошибка разбора самой выгрузки.
+
+Проверки: `GET /health`, `GET /ready`.
 
 ## catalog
 
@@ -30,16 +32,20 @@
 
 Planner запрашивает коридор **без** фильтра топлива, чтобы объяснить исключение «чужое топливо». Отсев по топливу идёт до вызовов routing. `distance_from_line_m` (по прямой до линии маршрута) и `offset_along_route_m` нужны только для отбора кандидатов, а не для достижимости. Пример: `st-120` в 150 м от трассы, но объезд 13 мин.
 
+Проверки: `GET /health`, `GET /ready`.
+
 ## routing
 
-Нет постоянной БД. Ходит в OSRM (`OSRM_URL`), таймаут **2.5 с** на вызов OSRM. Внутри `/v1/detours` вызовы OSRM по станциям идут параллельно, поэтому весь вызов укладывается в таймаут planner → routing 3 с.
+Нет постоянной БД. Ходит в OSRM (`OSRM_URL`), таймаут **2.5 с** на вызов OSRM. Внутри `/internal/v1/detours` вызовы OSRM по станциям идут параллельно, поэтому весь вызов укладывается в таймаут planner → routing 3 с.
 
 | Метод и путь | Кто | Вход | Выход | Ошибки |
 |---|---|---|---|---|
-| `POST /v1/routes` | внутренний (planner) | `{"origin": {lat, lon}, "destination": {lat, lon}}` | 200 `{"distance_m", "duration_s", "geometry": GeoJSON LineString}` | 404 `code=no_route` (точка вне графа или нет связи); 502 ошибка OSRM; 504 таймаут OSRM |
-| `POST /v1/detours` | внутренний (planner) | `{"origin", "destination", "stations": [{"station_id", "location"}]}` (≤ 25 станций) | 200 `{"base": {"distance_m", "duration_s"}, "results": [{"station_id", "status": "ok|no_route|error|timeout", "distance_to_station_m", "duration_to_station_s", "distance_via_station_m", "duration_via_station_s", "detour_s"}]}` | 422; 502; 504 |
+| `POST /internal/v1/routes` | внутренний (planner) | `{"origin": {lat, lon}, "destination": {lat, lon}}` | 200 `{"distance_m", "duration_s", "geometry": GeoJSON LineString}` | 404 `code=no_route` (точка вне графа или нет связи); 502 ошибка OSRM; 504 таймаут OSRM |
+| `POST /internal/v1/detours` | внутренний (planner) | `{"origin", "destination", "stations": [{"station_id", "location"}]}` (≤ 25 станций) | 200 `{"base": {"distance_m", "duration_s"}, "results": [{"station_id", "status": "ok|no_route|error|timeout", "distance_to_station_m", "duration_to_station_s", "distance_via_station_m", "duration_via_station_s", "detour_s"}]}` | 422; 502; 504 |
 
 `detour_s = duration_via_station_s − base.duration_s` — разница двух маршрутов от одной точки до одного финиша. Оба значения возвращаются, чтобы проверка была воспроизводимой. Пример — [detours-post-180-193.json](examples/detours-post-180-193.json).
+
+Проверки: `GET /health`, `GET /ready`.
 
 ## vehicle
 
@@ -48,11 +54,13 @@ Planner запрашивает коридор **без** фильтра топл
 | `GET /v1/vehicle-models?make=&model=&year=` | внешний | фильтры | 200 `{"models": [{"model_id", "make", "model", "year", "engine", "fuel_type", "tank_l", "consumption_l_per_100km"}]}` | — |
 | `POST /v1/vehicles` | внешний | `{"model_id"}` или ручной `{"fuel_type", "tank_l", "consumption_l_per_100km", "label"}`; можно `model_id` + исправленные поля | 201 Vehicle (`vehicle_id`, поля, `source: "catalog|manual|catalog_edited"`) | 422 `consumption_l_per_100km ≤ 0`, `tank_l ≤ 0`; 404 `model_id` |
 | `GET /v1/vehicles/{id}`, `PATCH /v1/vehicles/{id}` | внешний, владелец | — / изменяемые поля | 200 Vehicle | 404 нет или чужой; 422 |
-| `POST /v1/range` | внешний и внутренний (planner с `X-On-Behalf-Of`) | `{"tank_l", "consumption_l_per_100km", "reserve_l", "fuel": {"fuel_l"} | {"fuel_pct"} | {"full_tank": true}, "distances_m": [200000, 285800]}` или `"vehicle_id"` вместо параметров автомобиля | 200 `{"fuel_l", "available_l", "range_m", "arrivals": [{"distance_m", "fuel_at_arrival_l", "reachable"}], "estimate": true, "display": {"range": "≈286 км"}}` | 404 `vehicle_not_found` — нет или чужой; 422 расход 0, топливо < 0 или > бака, два способа ввода топлива, резерв < 0 |
+| `POST /v1/range` | внешний через шлюз и внутренний (planner: сервисный токен + `X-On-Behalf-Of`) | `{"tank_l", "consumption_l_per_100km", "reserve_l", "fuel": {"fuel_l"} | {"fuel_pct"} | {"full_tank": true}, "distances_m": [200000, 285800]}` или `"vehicle_id"` вместо параметров автомобиля | 200 `{"fuel_l", "available_l", "range_m", "arrivals": [{"distance_m", "fuel_at_arrival_l", "reachable"}], "estimate": true, "display": {"range": "≈286 км"}}` | 404 `vehicle_not_found` — нет или чужой; 422 расход 0, топливо < 0 или > бака, два способа ввода топлива, резерв < 0 |
 
 **Владелец `vehicle_id`.** Для внешнего вызова это `sub` пользовательского JWT. Для внутреннего — `X-On-Behalf-Of`, и только при валидном сервисном токене. Внутренний вызов с `vehicle_id` без `X-On-Behalf-Of` — 400. Чужой профиль — скрывающий 404 `vehicle_not_found`, в логе `owner_mismatch`.
 
 `range_m = max(0, fuel_l − reserve_l) / consumption_l_per_100km × 100 000`; `fuel_at_arrival_l = fuel_l − distance_m / 1000 × consumption_l_per_100km / 100`; `reachable = fuel_at_arrival_l ≥ reserve_l` (сравнение без округления). Эталоны — `lab2/tests/range-cases.json`.
+
+Проверки: `GET /health`, `GET /ready`.
 
 ## planner
 
@@ -67,7 +75,7 @@ Planner запрашивает коридор **без** фильтра топл
 **Таймауты и бюджет (учебные).** Худший случай укладывается в общий бюджет 8 с:
 - planner → routing: 3 с на вызов;
 - planner → vehicle и catalog: 2 с, вызовы параллельные;
-- объезды: одна волна, не более 4 параллельных пакетов `/v1/detours`;
+- объезды: одна волна, не более 4 параллельных пакетов `/internal/v1/detours`;
 - итого 3 + 2 + 3 = 8 с.
 
 **Запрос `POST /v1/plans`:** `origin`, `destination` (`{lat, lon}`), `departure_at`, `vehicle_id` **или** `vehicle {fuel_type, tank_l, consumption_l_per_100km}`, `fuel` (`{"fuel_l"}` | `{"fuel_pct"}` | `{"full_tank": true}`), `reserve_l`, `max_detour_min`, необязательно `corridor_buffer_m` (по умолчанию 2000). Поле `owner_id` запрещено (400).
@@ -103,9 +111,11 @@ Planner запрашивает коридор **без** фильтра топл
 
 Пример `all_beyond_range` — 6 л: у всех бензиновых станций `below_reserve_at_arrival`, у части есть и вторая причина.
 
-`PlanReady.v1` повторяет эти правила. Верхний `status` равен `ready` | `no_suitable_stations` | `failed`, отдельно идут `completeness` и `reason.code` из перечня схемы. `partial` без подходящих в асинхронном пути не публикуется, а считается неудачной попыткой: retry, после 3 попыток `failed`.
+`PlanReady.v1` повторяет эти правила и добавляет геометрию нового маршрута: `result.route.geometry_polyline` (encoded polyline, precision 5, от позиции снимка до финиша), `distance_m`, `duration_s`, а также `offset_along_route_m` у каждого кандидата и исключённой станции (по новой геометрии, станции позади — 0). Верхний `status` равен `ready` | `no_suitable_stations` | `failed`, отдельно идут `completeness` и `reason.code` из перечня схемы. `partial` без подходящих в асинхронном пути не публикуется, а считается неудачной попыткой: retry, после 3 попыток `failed`.
 
 Примеры: [полный бак](examples/plans-post-full-tank.json), [25 л](examples/plans-post-25l.json), [19 л — ровно 5 л](examples/plans-post-19l-boundary.json), [подходящих нет](examples/plans-post-no-suitable.json), [422 бак](examples/plans-post-fuel-exceeds-tank-422.json), [404 чужой vehicle_id](examples/plans-post-foreign-vehicle-404.json), [504 routing](examples/plans-post-routing-timeout-504.json).
+
+Проверки: `GET /health`, `GET /ready`.
 
 ## trip
 
@@ -128,12 +138,18 @@ Planner запрашивает коридор **без** фильтра топл
 - `trip_id`, `status`, `route_version`.
 - `status` — одно из: `active` | `replanning` | `awaiting_selection` | `no_suitable_stations` | `replan_failed` | `off_route` | `completed`.
 - `selected_station_id` — сбрасывается в `null` при пропуске.
-- `missed_station_id`, `plan_id`, `applied_event_id`.
+- `missed_station_id`, `plan_id`, `applied_event_id` (`null`, пока не применён ни один PlanReady).
+- `watch_station_id` — ближайшая впереди **станция-кандидат** (из `candidates`, не из `excluded`) последнего применённого плана.
+  - Действует в `awaiting_selection`, `replanning` и `replan_failed`, в остальных статусах `null`.
+  - Её пропуск по тем же условиям, что у выбранной станции, даёт `route_version+1`, `replanning` и новый StopMissed. Каждая станция срабатывает один раз.
+  - `null`, если кандидатов впереди нет: тогда автоматического пересчёта нет, а в `replan_failed` остаётся `POST /replan`.
+  - Полное правило — [architecture.md, раздел 5](../docs/architecture.md#5-правило-пропуска-отклонение-и-фильтр-шума), сценарий — [раздел 6](../docs/architecture.md#6-трасса-трёх-gps-точек-и-поздний-ответ-учебная).
 - `position_result` и `miss_counter` — только в ответе на точку.
-- `candidates` — копия из применённого плана, кандидаты с `hours_text` и `explanation`.
+- `candidates` — копия из применённого плана, кандидаты с `offset_along_route_m` (по геометрии текущей версии), `hours_text` и `explanation`.
 - `last_position`: `lat`, `lon`, `along_m`, `cross_track_m`, `recorded_at`.
 - `fuel_estimate_l`.
-- `pending` при `replanning`: `route_version`, `since`, `event_id` исходящего StopMissed, `behind_station_ids`.
+- `pending` при `replanning`: `route_version`, `since` (`pending_since`, выставляется при каждом повышении версии; сторож считает 120 с от него), `event_id` исходящего StopMissed, `behind_station_ids`.
+- `last_position` после применения плана перепроецируется на его геометрию. В примерах позиция снимка — начало новой геометрии, поэтому `along_m=0`.
 - `no_suitable_reason` (`code`, `message`) при `no_suitable_stations`.
 - `last_error` (`code`, `message`) при `replan_failed`.
 - `display.status_text` — по статусу:
@@ -146,7 +162,10 @@ Planner запрашивает коридор **без** фильтра топл
 | `no_suitable_stations` | «Подходящих АЗС нет» (плюс `display.reason_text`) |
 | `replan_failed` | «Не удалось рассчитать маршрут» |
 | `off_route` | «Вы отклонились от маршрута» |
+| `completed` | «Поездка завершена» |
 
 Переходы статусов — [architecture.md, раздел 4](../docs/architecture.md#4-статусы-поездки). Повтор `POST /positions` с тем же `seq` возвращает прежний результат и не меняет счётчик. Правила пропуска и отклонения — [architecture.md, раздел 5](../docs/architecture.md#5-правило-пропуска-отклонение-и-фильтр-шума).
 
-Примеры: [P3](examples/trips-positions-post-p3.json), [после пересчёта](examples/trips-get-after-replan.json), [подходящих нет](examples/trips-get-no-suitable.json), [чужая поездка](examples/trips-get-foreign-404.json), [без токена](examples/trips-get-no-token-401.json), [БД недоступна](examples/trips-get-db-unavailable-503.json).
+Примеры: [P3](examples/trips-positions-post-p3.json), [ожидание](examples/trips-get-replanning.json), [ошибка пересчёта](examples/trips-get-replan-failed.json), [итог сценария B, v3](examples/trips-get-v3-awaiting.json), [после пересчёта](examples/trips-get-after-replan.json), [подходящих нет](examples/trips-get-no-suitable.json), [чужая поездка](examples/trips-get-foreign-404.json), [без токена](examples/trips-get-no-token-401.json), [БД недоступна](examples/trips-get-db-unavailable-503.json).
+
+Проверки: `GET /health`, `GET /ready`.

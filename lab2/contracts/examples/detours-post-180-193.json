@@ -3,7 +3,7 @@
   "description": "Учебный пример объезда. Два маршрута от одной точки до одного финиша: без остановки 10 800 с (180 мин), через st-detour-demo 11 580 с (193 мин). Объезд 780 с = 13 мин. Planner: при max_detour_min=10 (600 с) станция исключена, при 13 (780 с) остаётся (сравнение <=). Внутренний вызов planner -> routing.",
   "request": {
     "method": "POST",
-    "path": "/v1/detours",
+    "path": "/internal/v1/detours",
     "headers": {
       "Authorization": "Bearer <service-token>",
       "Content-Type": "application/json",

@@ -1,0 +1,1635 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fuel Route Planner · trip",
+    "version": "1.0.0",
+    "description": "Поездка, GPS, правило пропуска, route_version, inbox/outbox. Брокер недоступен → GPS принимается, outbox копится, `/ready` не падает; planner недоступен → POST /v1/trips 502/504, пересчёт ждёт в очереди, сторож 120 с → replan_failed; trip_db недоступна → 503."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8006",
+      "description": "Прямой адрес сервиса во внутренней сети (учебный порт). Все пути, включая /internal/*, /health, /ready."
+    },
+    {
+      "url": "http://localhost:8080",
+      "description": "Шлюз: только внешние пути /v1/* этого сервиса. /internal/*, /health и /ready через шлюз недоступны."
+    }
+  ],
+  "paths": {
+    "/v1/trips": {
+      "post": {
+        "operationId": "createTrip",
+        "summary": "Создать поездку из плана",
+        "description": "trip запрашивает план у planner (GET /internal/v1/plans/{id}, X-On-Behalf-Of).",
+        "tags": [
+          "trip"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Создана.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "502": {
+            "$ref": "common.v1.json#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          },
+          "504": {
+            "$ref": "common.v1.json#/components/responses/GatewayTimeout"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "plan_id": {
+                    "$ref": "common.v1.json#/components/schemas/Uuid"
+                  },
+                  "selected_station_id": {
+                    "$ref": "common.v1.json#/components/schemas/StationId"
+                  }
+                },
+                "required": [
+                  "plan_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/trips/{trip_id}": {
+      "get": {
+        "operationId": "getTrip",
+        "summary": "Состояние поездки",
+        "description": "Клиент опрашивает каждые 2 с. Чужая — скрывающий 404.",
+        "tags": [
+          "trip"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "trip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "Поездка."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Поездка.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                },
+                "examples": {
+                  "trips-get-replanning": {
+                    "summary": "trips-get-replanning",
+                    "description": "Учебный пример. Состояние «ожидание»: клиент опрашивает поездку через 2 с после P3. route_version=2 ожидает PlanReady, на экране «Идёт пересчёт». Правило пропуска следит только за watch_station_id (st-240).",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "replanning",
+                      "route_version": 2,
+                      "selected_station_id": null,
+                      "missed_station_id": "st-200",
+                      "watch_station_id": "st-240",
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                      "applied_event_id": null,
+                      "last_position": {
+                        "lat": 45.685,
+                        "lon": 27.189,
+                        "along_m": 201300,
+                        "cross_track_m": 25,
+                        "recorded_at": "2026-12-15T10:36:00+02:00"
+                      },
+                      "fuel_estimate_l": 10.909,
+                      "pending": {
+                        "route_version": 2,
+                        "since": "2026-12-15T10:36:01+02:00",
+                        "event_id": "7f3c2a10-5b8e-4c1d-9a2f-1e6b0c4d8a01",
+                        "behind_station_ids": [
+                          "st-100",
+                          "st-120",
+                          "st-150",
+                          "st-170",
+                          "st-200"
+                        ]
+                      },
+                      "no_suitable_reason": null,
+                      "candidates": [],
+                      "last_error": null,
+                      "display": {
+                        "status_text": "Идёт пересчёт",
+                        "fuel_estimate": "≈10.9 л (оценка)"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-get-replanning.json#/response/body"
+                  },
+                  "trips-get-after-replan": {
+                    "summary": "trips-get-after-replan",
+                    "description": "Учебный пример. Клиент опрашивает поездку после того, как trip применил PlanReady.v1 (event_id c2d4...3e04) к ожидающей версии 2. Trip сохранил геометрию нового плана как геометрию версии 2 и перепроецировал последнюю точку: позиция снимка — начало новой геометрии, поэтому along_m=0. watch_station_id — ближайший кандидат впереди (st-240, offset 38 500 м). Повтор того же PlanReady или запоздалый PlanReady для версии 1 этот ответ не меняют.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "awaiting_selection",
+                      "route_version": 2,
+                      "selected_station_id": null,
+                      "missed_station_id": "st-200",
+                      "watch_station_id": "st-240",
+                      "plan_id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c61",
+                      "applied_event_id": "c2d4e6f8-1a3b-4c5d-8e7f-9a0b1c2d3e04",
+                      "last_position": {
+                        "lat": 45.685,
+                        "lon": 27.189,
+                        "along_m": 0,
+                        "cross_track_m": 0,
+                        "recorded_at": "2026-12-15T10:36:00+02:00"
+                      },
+                      "fuel_estimate_l": 10.909,
+                      "pending": null,
+                      "no_suitable_reason": null,
+                      "candidates": [
+                        {
+                          "rank": 1,
+                          "station_id": "st-240",
+                          "name": "Учебная АЗС 240",
+                          "offset_along_route_m": 38500,
+                          "distance_to_station_m": 38700,
+                          "arrival_at": "2026-12-15T11:05:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "hours_status": "unknown",
+                          "fuel_at_arrival_l": 8.2,
+                          "detour_s": 360,
+                          "warnings": [
+                            "hours_unknown"
+                          ],
+                          "hours_text": "график неизвестен",
+                          "explanation": "Ближайшая впереди: 38.7 км от текущей позиции, при прибытии около 8.2 л, объезд 6 мин из 10. График неизвестен — уточните перед поездкой.",
+                          "display": {
+                            "distance": "38.7 км",
+                            "fuel_at_arrival": "≈8.2 л",
+                            "detour": "+6 мин",
+                            "arrival_local": "11:05",
+                            "hours": "график неизвестен"
+                          }
+                        },
+                        {
+                          "rank": 2,
+                          "station_id": "st-260",
+                          "name": "Учебная АЗС 260",
+                          "offset_along_route_m": 58600,
+                          "distance_to_station_m": 58700,
+                          "arrival_at": "2026-12-15T11:20:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 6.8,
+                          "detour_s": 420,
+                          "warnings": [],
+                          "hours_text": "открыто до 22:00",
+                          "explanation": "Достижима: 58.7 км, при прибытии около 6.8 л, объезд 7 мин из 10, открыта в 11:20.",
+                          "display": {
+                            "distance": "58.7 км",
+                            "fuel_at_arrival": "≈6.8 л",
+                            "detour": "+7 мин",
+                            "arrival_local": "11:20",
+                            "hours": "открыто до 22:00"
+                          }
+                        }
+                      ],
+                      "last_error": null,
+                      "display": {
+                        "status_text": "Выберите АЗС",
+                        "fuel_estimate": "≈10.9 л (оценка)"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-get-after-replan.json#/response/body"
+                  },
+                  "trips-get-no-suitable": {
+                    "summary": "trips-get-no-suitable",
+                    "description": "Учебный пример альтернативного исхода. На P3 водитель вручную указал 6.4 л (fuel_l_manual), planner прислал PlanReady status=no_suitable_stations (event-PlanReady.v1-no-suitable.json). Trip показывает «Подходящих АЗС нет» с причиной. Это не «Не удалось рассчитать маршрут» (replan_failed). Из этого статуса разрешён POST /v1/trips/{id}/replan.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "no_suitable_stations",
+                      "route_version": 2,
+                      "selected_station_id": null,
+                      "missed_station_id": "st-200",
+                      "watch_station_id": null,
+                      "plan_id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c62",
+                      "applied_event_id": "e4f6a8b0-3c5d-4e7f-8a9b-1c2d3e4f5a06",
+                      "last_position": {
+                        "lat": 45.685,
+                        "lon": 27.189,
+                        "along_m": 0,
+                        "cross_track_m": 0,
+                        "recorded_at": "2026-12-15T10:36:00+02:00"
+                      },
+                      "fuel_estimate_l": 6.4,
+                      "pending": null,
+                      "candidates": [],
+                      "no_suitable_reason": {
+                        "code": "all_beyond_range",
+                        "message": "Все станции впереди дальше запаса хода с учётом резерва 5 л."
+                      },
+                      "last_error": null,
+                      "display": {
+                        "status_text": "Подходящих АЗС нет",
+                        "reason_text": "Все станции впереди дальше запаса хода с учётом резерва 5 л.",
+                        "fuel_estimate": "≈6.4 л (введено вручную)"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-get-no-suitable.json#/response/body"
+                  },
+                  "trips-get-replan-failed": {
+                    "summary": "trips-get-replan-failed",
+                    "description": "Учебный пример, сценарий B той же поездки. После P3 (route_version=2) planner не работал. Сторож trip в 10:38:01 (120 с после StopMissed) условным UPDATE перевёл версию 2 в replan_failed. На экране «Не удалось рассчитать маршрут»; доступен POST /v1/trips/{id}/replan. Правило пропуска продолжает следить за st-240.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "replan_failed",
+                      "route_version": 2,
+                      "selected_station_id": null,
+                      "missed_station_id": "st-200",
+                      "watch_station_id": "st-240",
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                      "applied_event_id": null,
+                      "last_position": {
+                        "lat": 45.685,
+                        "lon": 27.189,
+                        "along_m": 201300,
+                        "cross_track_m": 25,
+                        "recorded_at": "2026-12-15T10:36:00+02:00"
+                      },
+                      "fuel_estimate_l": 10.909,
+                      "pending": null,
+                      "no_suitable_reason": null,
+                      "candidates": [],
+                      "last_error": {
+                        "code": "replan_timeout",
+                        "message": "Пересчёт не завершился за 120 с. Не удалось рассчитать маршрут."
+                      },
+                      "display": {
+                        "status_text": "Не удалось рассчитать маршрут",
+                        "fuel_estimate": "≈10.9 л (оценка)"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-get-replan-failed.json#/response/body"
+                  },
+                  "trips-get-v3-awaiting": {
+                    "summary": "trips-get-v3-awaiting",
+                    "description": "Учебный пример, итог сценария B. PlanReady v2 пришёл, когда trip ждал v3, и не применён (stale_plan_ready). Затем применён PlanReady v3 (b8c9...0d04): геометрия v3 начинается в P5, along_m=0. Единственный кандидат st-260 (offset 19 300 м), он же watch_station_id.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "awaiting_selection",
+                      "route_version": 3,
+                      "selected_station_id": null,
+                      "missed_station_id": "st-240",
+                      "watch_station_id": "st-260",
+                      "plan_id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c63",
+                      "applied_event_id": "b8c9d0e1-f2a3-4b4c-9d5e-6f7a8b9c0d04",
+                      "last_position": {
+                        "lat": 45.392,
+                        "lon": 26.993,
+                        "along_m": 0,
+                        "cross_track_m": 0,
+                        "recorded_at": "2026-12-15T10:59:00+02:00"
+                      },
+                      "fuel_estimate_l": 8.158,
+                      "pending": null,
+                      "no_suitable_reason": null,
+                      "candidates": [
+                        {
+                          "rank": 1,
+                          "station_id": "st-260",
+                          "name": "Учебная АЗС 260",
+                          "offset_along_route_m": 19300,
+                          "distance_to_station_m": 19400,
+                          "arrival_at": "2026-12-15T11:14:30+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "hours_status": "open",
+                          "hours_text": "открыто до 22:00",
+                          "fuel_at_arrival_l": 6.8,
+                          "detour_s": 420,
+                          "warnings": [],
+                          "explanation": "Ближайшая впереди: 19.4 км, при прибытии около 6.8 л, объезд 7 мин из 10, открыта в 11:14.",
+                          "display": {
+                            "distance": "19.4 км",
+                            "fuel_at_arrival": "≈6.8 л",
+                            "detour": "+7 мин",
+                            "arrival_local": "11:14",
+                            "hours": "открыто до 22:00"
+                          }
+                        }
+                      ],
+                      "last_error": null,
+                      "display": {
+                        "status_text": "Выберите АЗС",
+                        "fuel_estimate": "≈8.2 л (оценка)"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-get-v3-awaiting.json#/response/body"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет токена, токен просрочен или подпись неверна. Ресурс не раскрывается.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 401
+                        },
+                        "code": {
+                          "enum": [
+                            "token_missing",
+                            "token_invalid",
+                            "token_expired"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "trips-get-no-token-401": {
+                    "summary": "trips-get-no-token-401",
+                    "description": "Учебный пример. Запрос без заголовка Authorization. Шлюз отвечает 401 до обращения к trip, поэтому существование поездки не раскрывается.",
+                    "value": {
+                      "type": "/v1/problems/unauthorized",
+                      "title": "Требуется вход",
+                      "status": 401,
+                      "detail": "Нет действительного токена доступа.",
+                      "instance": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "code": "token_missing",
+                      "request_id": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c08"
+                    },
+                    "x-source-file": "../examples/trips-get-no-token-401.json#/response/body"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ресурса нет **или он принадлежит другому пользователю** (скрывающий 404, тело одинаковое).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 404
+                        },
+                        "code": {
+                          "enum": [
+                            "trip_not_found",
+                            "plan_not_found",
+                            "vehicle_not_found",
+                            "model_not_found",
+                            "station_not_found",
+                            "import_not_found",
+                            "no_route"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "trips-get-foreign-404": {
+                    "summary": "trips-get-foreign-404",
+                    "description": "Учебный пример. Пользователь B с действительным токеном запрашивает поездку пользователя A. Ответ совпадает с ответом для несуществующей поездки (скрывающий 404). В логе trip: owner_mismatch с тем же request_id. Без токена тот же запрос даёт 401.",
+                    "value": {
+                      "type": "/v1/problems/not-found",
+                      "title": "Ресурс не найден",
+                      "status": 404,
+                      "detail": "Поездка не найдена.",
+                      "instance": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "code": "trip_not_found",
+                      "request_id": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c07"
+                    },
+                    "x-source-file": "../examples/trips-get-foreign-404.json#/response/body"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Своя БД недоступна или сервис не готов.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 503
+                        },
+                        "code": {
+                          "enum": [
+                            "database_unavailable",
+                            "not_ready"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "trips-get-db-unavailable-503": {
+                    "summary": "trips-get-db-unavailable-503",
+                    "description": "Учебный пример. trip_db недоступна (общий сервер PostgreSQL остановлен, ADR 0001). trip отвечает 503 без деталей подключения, GET /ready у trip тоже 503 с checks.database=down. Routing в это время остаётся готов.",
+                    "value": {
+                      "type": "/v1/problems/service-unavailable",
+                      "title": "Сервис временно недоступен",
+                      "status": 503,
+                      "detail": "Хранилище поездок недоступно. Повторите запрос позже.",
+                      "instance": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "code": "database_unavailable",
+                      "request_id": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c10"
+                    },
+                    "x-source-file": "../examples/trips-get-db-unavailable-503.json#/response/body"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/trips/{trip_id}/selected-stop": {
+      "put": {
+        "operationId": "selectStop",
+        "summary": "Выбрать АЗС",
+        "description": "plan_id обязателен из off_route (новый план от текущей позиции).",
+        "tags": [
+          "trip"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "trip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "Поездка."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Выбрано.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "common.v1.json#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "502": {
+            "$ref": "common.v1.json#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          },
+          "504": {
+            "$ref": "common.v1.json#/components/responses/GatewayTimeout"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "station_id": {
+                    "$ref": "common.v1.json#/components/schemas/StationId"
+                  },
+                  "expected_route_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "plan_id": {
+                    "$ref": "common.v1.json#/components/schemas/Uuid"
+                  }
+                },
+                "required": [
+                  "station_id",
+                  "expected_route_version"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/trips/{trip_id}/positions": {
+      "post": {
+        "operationId": "postPosition",
+        "summary": "GPS-точка",
+        "description": "Повтор seq возвращает прежний результат. Брокер не нужен: StopMissed пишется в outbox.",
+        "tags": [
+          "trip"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "trip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "Поездка."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Точка учтена.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Точка учтена, начат пересчёт.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                },
+                "examples": {
+                  "trips-positions-post-p3": {
+                    "summary": "trips-positions-post-p3",
+                    "description": "Учебный пример. Третья точка трассы (P3). Это вторая подряд принятая точка дальше offset st-200 + 500 м, поэтому trip в одной транзакции поднимает route_version 1 -> 2, ставит status=replanning и пишет StopMissed.v1 в outbox. along_m и cross_track_m — учебные значения проекции.",
+                    "value": {
+                      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+                      "status": "replanning",
+                      "route_version": 2,
+                      "selected_station_id": null,
+                      "missed_station_id": "st-200",
+                      "watch_station_id": "st-240",
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                      "applied_event_id": null,
+                      "position_result": "accepted",
+                      "miss_counter": 2,
+                      "last_position": {
+                        "lat": 45.685,
+                        "lon": 27.189,
+                        "along_m": 201300,
+                        "cross_track_m": 25,
+                        "recorded_at": "2026-12-15T10:36:00+02:00"
+                      },
+                      "fuel_estimate_l": 10.909,
+                      "pending": {
+                        "route_version": 2,
+                        "since": "2026-12-15T10:36:01+02:00",
+                        "event_id": "7f3c2a10-5b8e-4c1d-9a2f-1e6b0c4d8a01",
+                        "behind_station_ids": [
+                          "st-100",
+                          "st-120",
+                          "st-150",
+                          "st-170",
+                          "st-200"
+                        ]
+                      },
+                      "no_suitable_reason": null,
+                      "candidates": [],
+                      "last_error": null,
+                      "display": {
+                        "status_text": "Идёт пересчёт",
+                        "fuel_estimate": "≈10.9 л (оценка)"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-positions-post-p3.json#/response/body"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "common.v1.json#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "description": "Монотонный номер точки.",
+                    "minimum": 0
+                  },
+                  "lat": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "lon": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "accuracy_m": {
+                    "type": "number",
+                    "description": "Метры точности GPS.",
+                    "minimum": 0
+                  },
+                  "recorded_at": {
+                    "$ref": "common.v1.json#/components/schemas/DateTime"
+                  },
+                  "fuel_l_manual": {
+                    "type": "number",
+                    "description": "Литры, ручная коррекция.",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "seq",
+                  "lat",
+                  "lon",
+                  "accuracy_m",
+                  "recorded_at"
+                ]
+              },
+              "examples": {
+                "trips-positions-post-p3": {
+                  "summary": "trips-positions-post-p3",
+                  "description": "Учебный пример. Третья точка трассы (P3). Это вторая подряд принятая точка дальше offset st-200 + 500 м, поэтому trip в одной транзакции поднимает route_version 1 -> 2, ставит status=replanning и пишет StopMissed.v1 в outbox. along_m и cross_track_m — учебные значения проекции.",
+                  "value": {
+                    "seq": 4,
+                    "lat": 45.685,
+                    "lon": 27.189,
+                    "accuracy_m": 10,
+                    "recorded_at": "2026-12-15T10:36:00+02:00"
+                  },
+                  "x-source-file": "../examples/trips-positions-post-p3.json#/request/body"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/trips/{trip_id}/replan": {
+      "post": {
+        "operationId": "replan",
+        "summary": "Повторить пересчёт",
+        "description": "Только из replan_failed и no_suitable_stations; иначе 409.",
+        "tags": [
+          "trip"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "trip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "Поездка."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Пересчёт запрошен.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "common.v1.json#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "expected_route_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "expected_route_version"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "tripHealth",
+        "summary": "Жив ли процесс",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Health"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "tripReady",
+        "summary": "Готов ли сервис",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "description": "200, если обязательные зависимости доступны, иначе 503.",
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Ready"
+          },
+          "503": {
+            "description": "Не готов.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Ready"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": "not_ready"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "trips-get-db-unavailable-503": {
+                    "summary": "trip_db недоступна",
+                    "value": {
+                      "status": "not_ready",
+                      "service": "trip",
+                      "checks": {
+                        "database": "down",
+                        "broker": "up"
+                      }
+                    },
+                    "x-source-file": "../examples/trips-get-db-unavailable-503.json#/related_ready_response/response/body"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/userBearer"
+      },
+      "serviceBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/serviceBearer"
+      }
+    },
+    "schemas": {
+      "Trip": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trip_id": {
+            "$ref": "common.v1.json#/components/schemas/Uuid"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "replanning",
+              "awaiting_selection",
+              "no_suitable_stations",
+              "replan_failed",
+              "off_route",
+              "completed"
+            ]
+          },
+          "route_version": {
+            "type": "integer",
+            "description": "Версия маршрута.",
+            "minimum": 1
+          },
+          "selected_station_id": {
+            "oneOf": [
+              {
+                "$ref": "common.v1.json#/components/schemas/StationId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missed_station_id": {
+            "oneOf": [
+              {
+                "$ref": "common.v1.json#/components/schemas/StationId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "watch_station_id": {
+            "oneOf": [
+              {
+                "$ref": "common.v1.json#/components/schemas/StationId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ближайшая впереди станция-кандидат (из candidates, не из excluded) последнего применённого плана. Действует в awaiting_selection, replanning и replan_failed, в остальных статусах null. Её пропуск (те же условия, что у выбранной станции) поднимает route_version и публикует StopMissed. null, если кандидатов впереди нет: тогда автоматического пересчёта нет."
+          },
+          "plan_id": {
+            "oneOf": [
+              {
+                "$ref": "common.v1.json#/components/schemas/Uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applied_event_id": {
+            "oneOf": [
+              {
+                "$ref": "common.v1.json#/components/schemas/Uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_result": {
+            "enum": [
+              "accepted",
+              "noise",
+              "duplicate"
+            ]
+          },
+          "miss_counter": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_position": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "lat": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "lon": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "along_m": {
+                    "type": "number",
+                    "description": "Метры вдоль маршрута.",
+                    "minimum": 0
+                  },
+                  "cross_track_m": {
+                    "type": "number",
+                    "description": "Метры от линии.",
+                    "minimum": 0
+                  },
+                  "recorded_at": {
+                    "$ref": "common.v1.json#/components/schemas/DateTime"
+                  }
+                },
+                "required": [
+                  "lat",
+                  "lon",
+                  "along_m",
+                  "cross_track_m",
+                  "recorded_at"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fuel_estimate_l": {
+            "type": "number",
+            "description": "Литры, оценка.",
+            "minimum": 0
+          },
+          "pending": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "route_version": {
+                    "type": "integer",
+                    "description": "Ожидающая версия.",
+                    "minimum": 2
+                  },
+                  "since": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$",
+                    "description": "pending_since: выставляется в now() при каждом повышении route_version; сторож считает 120 с от него."
+                  },
+                  "event_id": {
+                    "$ref": "common.v1.json#/components/schemas/Uuid"
+                  },
+                  "behind_station_ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "common.v1.json#/components/schemas/StationId"
+                    }
+                  }
+                },
+                "required": [
+                  "route_version",
+                  "since",
+                  "event_id",
+                  "behind_station_ids"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "no_suitable_reason": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "no_stations_in_corridor",
+                      "no_matching_fuel",
+                      "all_beyond_range",
+                      "all_exceed_detour",
+                      "all_closed_at_arrival",
+                      "mixed"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "rank": {
+                  "type": "integer",
+                  "description": "Позиция после сортировки.",
+                  "minimum": 1
+                },
+                "station_id": {
+                  "$ref": "common.v1.json#/components/schemas/StationId"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "offset_along_route_m": {
+                  "type": "number",
+                  "description": "Метры вдоль геометрии текущей route_version.",
+                  "minimum": 0
+                },
+                "distance_to_station_m": {
+                  "type": "number",
+                  "description": "Метры по дороге от текущей позиции.",
+                  "minimum": 0
+                },
+                "arrival_at": {
+                  "$ref": "common.v1.json#/components/schemas/DateTime"
+                },
+                "timezone": {
+                  "type": "string",
+                  "description": "IANA.",
+                  "minLength": 1
+                },
+                "hours_status": {
+                  "enum": [
+                    "open",
+                    "unknown"
+                  ]
+                },
+                "hours_text": {
+                  "type": "string",
+                  "description": "Текст графика.",
+                  "minLength": 1
+                },
+                "fuel_at_arrival_l": {
+                  "type": "number",
+                  "description": "Литры.",
+                  "minimum": 0
+                },
+                "detour_s": {
+                  "type": "number",
+                  "description": "Секунды."
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "explanation": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "display": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "distance": {
+                      "type": "string",
+                      "description": "км, округлено."
+                    },
+                    "fuel_at_arrival": {
+                      "type": "string",
+                      "description": "л, округлено."
+                    },
+                    "detour": {
+                      "type": "string",
+                      "description": "мин."
+                    },
+                    "arrival_local": {
+                      "type": "string",
+                      "description": "ЧЧ:ММ местного времени."
+                    },
+                    "hours": {
+                      "type": "string",
+                      "description": "Текст графика."
+                    }
+                  },
+                  "required": [
+                    "distance",
+                    "fuel_at_arrival",
+                    "detour",
+                    "arrival_local",
+                    "hours"
+                  ]
+                }
+              },
+              "required": [
+                "rank",
+                "station_id",
+                "name",
+                "offset_along_route_m",
+                "distance_to_station_m",
+                "arrival_at",
+                "timezone",
+                "hours_status",
+                "hours_text",
+                "fuel_at_arrival_l",
+                "detour_s",
+                "warnings",
+                "explanation",
+                "display"
+              ]
+            }
+          },
+          "last_error": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "routing_timeout",
+                      "routing_error",
+                      "catalog_timeout",
+                      "catalog_error",
+                      "vehicle_timeout",
+                      "vehicle_error",
+                      "partial_dependency_timeout",
+                      "partial_dependency_failure",
+                      "no_route",
+                      "replan_timeout"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "display": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status_text": {
+                "enum": [
+                  "В пути",
+                  "Идёт пересчёт",
+                  "Выберите АЗС",
+                  "Подходящих АЗС нет",
+                  "Не удалось рассчитать маршрут",
+                  "Вы отклонились от маршрута",
+                  "Поездка завершена"
+                ]
+              },
+              "reason_text": {
+                "type": "string"
+              },
+              "fuel_estimate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status_text"
+            ]
+          }
+        },
+        "required": [
+          "trip_id",
+          "status",
+          "route_version",
+          "selected_station_id",
+          "missed_station_id",
+          "watch_station_id",
+          "plan_id",
+          "applied_event_id",
+          "last_position",
+          "fuel_estimate_l",
+          "pending",
+          "no_suitable_reason",
+          "candidates",
+          "last_error",
+          "display"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "active"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "В пути"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "replanning"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Идёт пересчёт"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "awaiting_selection"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Выберите АЗС"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "no_suitable_stations"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Подходящих АЗС нет"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "replan_failed"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Не удалось рассчитать маршрут"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "off_route"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Вы отклонились от маршрута"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "completed"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "display": {
+                  "properties": {
+                    "status_text": {
+                      "const": "Поездка завершена"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "replanning"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "pending": {
+                  "type": "object"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "pending": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "no_suitable_stations"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "no_suitable_reason": {
+                  "type": "object"
+                },
+                "candidates": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "no_suitable_reason": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "replan_failed"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "last_error": {
+                  "type": "object"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "last_error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "awaiting_selection"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "candidates": {
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "awaiting_selection",
+                    "replanning",
+                    "replan_failed"
+                  ]
+                }
+              }
+            },
+            "then": {},
+            "else": {
+              "properties": {
+                "watch_station_id": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

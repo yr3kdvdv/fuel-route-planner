@@ -29,7 +29,9 @@
       "route_version": 2,
       "selected_station_id": null,
       "missed_station_id": "st-200",
+      "watch_station_id": "st-240",
       "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+      "applied_event_id": null,
       "position_result": "accepted",
       "miss_counter": 2,
       "last_position": {

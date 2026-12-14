@@ -1,6 +1,6 @@
 {
   "example": "trips-get-after-replan",
-  "description": "Учебный пример. Клиент опрашивает поездку после того, как trip применил PlanReady.v1 (event_id c2d4...3e04) к ожидающей версии 2. Повтор того же PlanReady или запоздалый PlanReady для версии 1 этот ответ не меняют.",
+  "description": "Учебный пример. Клиент опрашивает поездку после того, как trip применил PlanReady.v1 (event_id c2d4...3e04) к ожидающей версии 2. Trip сохранил геометрию нового плана как геометрию версии 2 и перепроецировал последнюю точку: позиция снимка — начало новой геометрии, поэтому along_m=0. watch_station_id — ближайший кандидат впереди (st-240, offset 38 500 м). Повтор того же PlanReady или запоздалый PlanReady для версии 1 этот ответ не меняют.",
   "request": {
     "method": "GET",
     "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
@@ -22,13 +22,14 @@
       "route_version": 2,
       "selected_station_id": null,
       "missed_station_id": "st-200",
+      "watch_station_id": "st-240",
       "plan_id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c61",
       "applied_event_id": "c2d4e6f8-1a3b-4c5d-8e7f-9a0b1c2d3e04",
       "last_position": {
         "lat": 45.685,
         "lon": 27.189,
-        "along_m": 201300,
-        "cross_track_m": 25,
+        "along_m": 0,
+        "cross_track_m": 0,
         "recorded_at": "2026-12-15T10:36:00+02:00"
       },
       "fuel_estimate_l": 10.909,
@@ -39,6 +40,7 @@
           "rank": 1,
           "station_id": "st-240",
           "name": "Учебная АЗС 240",
+          "offset_along_route_m": 38500,
           "distance_to_station_m": 38700,
           "arrival_at": "2026-12-15T11:05:00+02:00",
           "timezone": "Europe/Bucharest",
@@ -62,6 +64,7 @@
           "rank": 2,
           "station_id": "st-260",
           "name": "Учебная АЗС 260",
+          "offset_along_route_m": 58600,
           "distance_to_station_m": 58700,
           "arrival_at": "2026-12-15T11:20:00+02:00",
           "timezone": "Europe/Bucharest",

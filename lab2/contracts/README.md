@@ -2,7 +2,7 @@
 
 Статус: предложение B0 (Issue #1). Изменение общих правил согласуется с ведущим отдельным PR. Все числа в примерах учебные.
 
-Файлы: [rest.md](rest.md) — REST шести сервисов; [events/](events/) — JSON Schema (draft 2020-12) событий; [examples/](examples/) — полные примеры запросов, ответов и событий.
+Файлы: [openapi/](openapi/) — OpenAPI 3.1 (JSON), источник истины для REST; [rest.md](rest.md) — человекочитаемое резюме REST шести сервисов; [events/](events/) — JSON Schema (draft 2020-12) событий; [examples/](examples/) — полные примеры запросов, ответов и событий.
 
 ## 1. Версии
 
@@ -105,4 +105,20 @@
 Конверт обоих событий: `event_id` (UUID, уникален для сообщения), `event_type`, `occurred_at`, `trip_id`, `route_version`, `request_id`. Доставка — «хотя бы один раз»: потребитель обязан быть идемпотентным. Порядок не гарантируется, решает `route_version`. Схемы: [StopMissed.v1](events/StopMissed.v1.schema.json), [PlanReady.v1](events/PlanReady.v1.schema.json).
 
 - StopMissed.v1 несёт снимок (позиция, остаток, финиш, ограничения), `owner_sub`, `source_plan_id` и `behind_station_ids`. Станции позади вычисляет trip, planner исключает их по id.
-- PlanReady.v1 несёт `status` (`ready` | `no_suitable_stations` | `failed`), `completeness` (`complete` | `partial` | `null` при `failed`), `attempt`, `causation_event_id`, `result` и `reason` с кодом из перечня. Ограничения статусов проверяет схема через `if/then`.
+- PlanReady.v1 несёт `status` (`ready` | `no_suitable_stations` | `failed`), `completeness` (`complete` | `partial` | `null` при `failed`), `attempt`, `causation_event_id`, `result` и `reason` с кодом из перечня. Ограничения статусов записаны в схеме через `if/then`. Валидатор схем в репозитории пока не запускается, это часть `make contracts` (B2–B5).
+
+## 9. OpenAPI и учебные порты
+
+`openapi/common.v1.json` содержит общие компоненты: Problem, схемы безопасности `userBearer` и `serviceBearer`, заголовки `X-Request-ID` и `X-On-Behalf-Of`, ответы 400–504, Health и Ready. Файлы сервисов ссылаются на него относительным `$ref` (`common.v1.json#/components/...`). Тела примеров из `examples/` встроены копиями в `examples` операций, поле `x-source-file` указывает исходный файл. В B0 совпадение встроенных копий проверено внешним скриптом ведущего (не в репозитории). В CI это войдёт в `make contracts` (B2–B5).
+
+Порты — учебное предложение. B1 может их сменить, но тогда в том же PR меняются `servers` в OpenAPI.
+
+| Компонент | Порт |
+|---|---|
+| шлюз (внешний вход, только `/v1/*`) | 8080 |
+| import | 8001 |
+| catalog | 8002 |
+| routing | 8003 |
+| vehicle | 8004 |
+| planner | 8005 |
+| trip | 8006 |
