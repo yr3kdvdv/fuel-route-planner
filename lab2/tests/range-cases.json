@@ -1,0 +1,8 @@
+[
+  {"id":"full","tank_l":50,"fuel_l":50,"reserve_l":5,"l_per_100km":7,"road_km":400,"range_km_3dp":"642.857","reachable":true},
+  {"id":"half","tank_l":50,"fuel_pct":50,"reserve_l":5,"l_per_100km":7,"road_km":400,"range_km_3dp":"285.714","reachable":false},
+  {"id":"rounding","tank_l":50,"fuel_l":25,"reserve_l":5,"l_per_100km":7,"road_km":285.8,"range_km_3dp":"285.714","reachable":false},
+  {"id":"boundary","tank_l":50,"fuel_l":19,"reserve_l":5,"l_per_100km":7,"road_km":200,"range_km_3dp":"200.000","reachable":true},
+  {"id":"over","tank_l":50,"fuel_l":19,"reserve_l":5,"l_per_100km":7,"road_km":200.001,"range_km_3dp":"200.000","reachable":false},
+  {"id":"below-reserve","tank_l":50,"fuel_l":4,"reserve_l":5,"l_per_100km":7,"road_km":1,"range_km_3dp":"0.000","reachable":false}
+]
