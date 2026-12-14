@@ -1,0 +1,36 @@
+{
+  "example": "trips-get-no-suitable",
+  "description": "Учебный пример альтернативного исхода. На P3 водитель вручную указал 6.4 л (fuel_l_manual), planner прислал PlanReady status=no_suitable_stations (event-PlanReady.v1-no-suitable.json). Trip показывает «Подходящих АЗС нет» с причиной. Это не «Не удалось рассчитать маршрут» (replan_failed). Из этого статуса разрешён POST /v1/trips/{id}/replan.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2ba006"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2ba006"
+    },
+    "body": {
+      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+      "status": "no_suitable_stations",
+      "route_version": 2,
+      "selected_station_id": null,
+      "missed_station_id": "st-200",
+      "plan_id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c62",
+      "applied_event_id": "e4f6a8b0-3c5d-4e7f-8a9b-1c2d3e4f5a06",
+      "last_position": {"lat": 45.685, "lon": 27.189, "along_m": 201300, "cross_track_m": 25, "recorded_at": "2026-12-15T10:36:00+02:00"},
+      "fuel_estimate_l": 6.4,
+      "pending": null,
+      "candidates": [],
+      "no_suitable_reason": {"code": "all_beyond_range", "message": "Все станции впереди дальше запаса хода с учётом резерва 5 л."},
+      "last_error": null,
+      "display": {"status_text": "Подходящих АЗС нет", "reason_text": "Все станции впереди дальше запаса хода с учётом резерва 5 л.", "fuel_estimate": "≈6.4 л (введено вручную)"}
+    }
+  }
+}

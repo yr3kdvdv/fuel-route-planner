@@ -1,0 +1,38 @@
+{
+  "example": "plans-post-routing-timeout-504",
+  "description": "Учебный пример. Тот же запрос, что plans-post-25l, но routing не ответил за 3 с на базовый путь. Это «Не удалось рассчитать маршрут» (504 problem+json), а не «Подходящих АЗС нет». Без stack trace и внутренних адресов.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/plans",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+    },
+    "body": {
+      "origin": {"lat": 47.1585, "lon": 27.6014},
+      "destination": {"lat": 44.4268, "lon": 26.1025},
+      "departure_at": "2026-12-15T08:00:00+02:00",
+      "vehicle": {"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": 7},
+      "fuel": {"fuel_l": 25},
+      "reserve_l": 5,
+      "max_detour_min": 10
+    }
+  },
+  "response": {
+    "status": 504,
+    "headers": {
+      "Content-Type": "application/problem+json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+    },
+    "body": {
+      "type": "/v1/problems/dependency-timeout",
+      "title": "Сервис маршрутов не ответил вовремя",
+      "status": 504,
+      "detail": "Не удалось рассчитать маршрут. Повторите запрос позже.",
+      "instance": "/v1/plans",
+      "code": "routing_timeout",
+      "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+    }
+  }
+}

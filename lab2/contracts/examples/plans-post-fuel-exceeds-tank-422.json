@@ -1,0 +1,39 @@
+{
+  "example": "plans-post-fuel-exceeds-tank-422",
+  "description": "Учебный пример. Остаток 60 л больше бака 50 л. Это 422 (смысл неверен), а не 400 (формат верен). Ошибка проверки vehicle возвращается как есть, planner маршрут не строит.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/plans",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d09"
+    },
+    "body": {
+      "origin": {"lat": 47.1585, "lon": 27.6014},
+      "destination": {"lat": 44.4268, "lon": 26.1025},
+      "departure_at": "2026-12-15T08:00:00+02:00",
+      "vehicle": {"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": 7},
+      "fuel": {"fuel_l": 60},
+      "reserve_l": 5,
+      "max_detour_min": 10
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "Content-Type": "application/problem+json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d09"
+    },
+    "body": {
+      "type": "/v1/problems/validation",
+      "title": "Неверные входные данные",
+      "status": 422,
+      "detail": "Остаток топлива больше объёма бака.",
+      "instance": "/v1/plans",
+      "code": "validation_failed",
+      "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d09",
+      "errors": [{"field": "fuel.fuel_l", "code": "exceeds_tank"}]
+    }
+  }
+}

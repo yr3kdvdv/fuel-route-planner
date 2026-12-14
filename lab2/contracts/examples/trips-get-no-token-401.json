@@ -1,0 +1,27 @@
+{
+  "example": "trips-get-no-token-401",
+  "description": "Учебный пример. Запрос без заголовка Authorization. Шлюз отвечает 401 до обращения к trip, поэтому существование поездки не раскрывается.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+    "headers": {"X-Request-ID": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c08"},
+    "body": null
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/problem+json",
+      "WWW-Authenticate": "Bearer",
+      "X-Request-ID": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c08"
+    },
+    "body": {
+      "type": "/v1/problems/unauthorized",
+      "title": "Требуется вход",
+      "status": 401,
+      "detail": "Нет действительного токена доступа.",
+      "instance": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+      "code": "token_missing",
+      "request_id": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c08"
+    }
+  }
+}

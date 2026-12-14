@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fuel-route-planner.invalid/contracts/events/StopMissed.v1.schema.json",
+  "title": "StopMissed.v1",
+  "description": "trip -> planner. Снимок на момент пропуска или ручного повтора. Ключ дедупликации у planner: (trip_id, route_version, event_type='StopMissed') — тип без версии.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "event_type",
+    "occurred_at",
+    "trip_id",
+    "route_version",
+    "request_id",
+    "owner_sub",
+    "trigger",
+    "missed_station_id",
+    "source_plan_id",
+    "behind_station_ids",
+    "position",
+    "fuel",
+    "destination",
+    "remaining_route_distance_m",
+    "constraints"
+  ],
+  "properties": {
+    "event_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "event_type": {
+      "const": "StopMissed.v1"
+    },
+    "occurred_at": {
+      "$ref": "#/$defs/datetime"
+    },
+    "trip_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "route_version": {
+      "type": "integer",
+      "minimum": 2,
+      "description": "Новая (ожидающая) версия маршрута после пропуска."
+    },
+    "request_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "owner_sub": {
+      "type": "string",
+      "minLength": 1,
+      "description": "sub владельца поездки из проверенного токена. Не токен. Planner передаёт его во внутренние вызовы как X-On-Behalf-Of."
+    },
+    "trigger": {
+      "enum": [
+        "stop_missed",
+        "manual_retry"
+      ],
+      "description": "manual_retry — POST /v1/trips/{id}/replan из replan_failed или no_suitable_stations."
+    },
+    "missed_station_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Обязателен при trigger=stop_missed."
+    },
+    "source_plan_id": {
+      "$ref": "#/$defs/uuid",
+      "description": "План, применённый к предыдущей route_version; из него trip взял смещения станций."
+    },
+    "behind_station_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Станции source_plan_id с offset_along_route_m < position.along_m (по маршруту предыдущей версии). Вычисляет trip; planner исключает их по id с reason behind_position и сам смещения не сравнивает."
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lat",
+        "lon",
+        "accuracy_m",
+        "recorded_at",
+        "along_m"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "accuracy_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/datetime"
+        },
+        "along_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "fuel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fuel_l",
+        "source"
+      ],
+      "properties": {
+        "fuel_l": {
+          "type": "number",
+          "minimum": 0
+        },
+        "source": {
+          "enum": [
+            "estimated",
+            "manual"
+          ]
+        }
+      }
+    },
+    "destination": {
+      "$ref": "#/$defs/point"
+    },
+    "remaining_route_distance_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fuel_type",
+        "tank_l",
+        "consumption_l_per_100km",
+        "reserve_l",
+        "max_detour_min",
+        "timezone"
+      ],
+      "properties": {
+        "fuel_type": {
+          "enum": [
+            "petrol",
+            "diesel",
+            "lpg",
+            "cng",
+            "electric"
+          ]
+        },
+        "tank_l": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "consumption_l_per_100km": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "reserve_l": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_detour_min": {
+          "type": "number",
+          "minimum": 0
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "trigger": {
+            "const": "stop_missed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "missed_station_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "datetime": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lat",
+        "lon"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        }
+      }
+    }
+  }
+}

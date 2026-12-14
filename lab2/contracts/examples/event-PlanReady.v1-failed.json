@@ -1,0 +1,18 @@
+{
+  "event_id": "d3e5f7a9-2b4c-4d6e-9f8a-0b1c2d3e4f05",
+  "event_type": "PlanReady.v1",
+  "occurred_at": "2026-12-15T10:37:20+02:00",
+  "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+  "route_version": 2,
+  "request_id": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2ba004",
+  "causation_event_id": "7f3c2a10-5b8e-4c1d-9a2f-1e6b0c4d8a01",
+  "attempt": 3,
+  "status": "failed",
+  "completeness": null,
+  "plan_id": null,
+  "result": null,
+  "reason": {
+    "code": "routing_timeout",
+    "message": "Сервис маршрутов не ответил за 3 попытки. Не удалось рассчитать маршрут."
+  }
+}

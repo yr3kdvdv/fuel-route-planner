@@ -1,0 +1,56 @@
+{
+  "example": "plans-post-foreign-vehicle-404",
+  "description": "Учебный пример. Пользователь B передаёт vehicle_id профиля пользователя A. Planner вызывает vehicle с сервисным токеном и X-On-Behalf-Of = sub пользователя B. Vehicle видит чужого владельца и отвечает скрывающим 404, planner возвращает клиенту 404 vehicle_not_found. В логе vehicle: owner_mismatch с тем же request_id.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/plans",
+    "headers": {
+      "Authorization": "Bearer <access-token-of-user-b>",
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d11"
+    },
+    "body": {
+      "origin": {"lat": 47.1585, "lon": 27.6014},
+      "destination": {"lat": 44.4268, "lon": 26.1025},
+      "departure_at": "2026-12-15T08:00:00+02:00",
+      "vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e81",
+      "fuel": {"fuel_l": 25},
+      "reserve_l": 5,
+      "max_detour_min": 10
+    }
+  },
+  "internal_calls": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/range",
+        "headers": {
+          "Authorization": "Bearer <service-token-planner>",
+          "X-On-Behalf-Of": "user-b-demo",
+          "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d11"
+        },
+        "body": {"vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e81", "fuel": {"fuel_l": 25}, "reserve_l": 5, "distances_m": []}
+      },
+      "response": {
+        "status": 404,
+        "body": {"type": "/v1/problems/not-found", "title": "Ресурс не найден", "status": 404, "detail": "Профиль автомобиля не найден.", "code": "vehicle_not_found", "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d11"}
+      }
+    }
+  ],
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/problem+json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d11"
+    },
+    "body": {
+      "type": "/v1/problems/not-found",
+      "title": "Ресурс не найден",
+      "status": 404,
+      "detail": "Профиль автомобиля не найден.",
+      "instance": "/v1/plans",
+      "code": "vehicle_not_found",
+      "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d11"
+    }
+  }
+}
