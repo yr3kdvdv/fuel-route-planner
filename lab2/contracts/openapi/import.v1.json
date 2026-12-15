@@ -1,0 +1,363 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fuel Route Planner · import",
+    "version": "1.0.0",
+    "description": "Загрузка выгрузки OSM amenity=fuel, нормализация, поставка в catalog через `POST /internal/v1/stations/batch`. Отказ catalog → задание `delivery_failed` с повтором, своя БД цела; `/ready` зависит только от import_db."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8001",
+      "description": "Прямой адрес сервиса во внутренней сети (учебный порт). Все пути, включая /internal/*, /health, /ready."
+    },
+    {
+      "url": "http://localhost:8080",
+      "description": "Шлюз: только внешние пути /v1/* этого сервиса. /internal/*, /health и /ready через шлюз недоступны."
+    }
+  ],
+  "paths": {
+    "/v1/imports": {
+      "post": {
+        "operationId": "createImport",
+        "summary": "Запустить импорт региона",
+        "description": "Только роль admin. Повтор той же выгрузки не создаёт дублей.",
+        "tags": [
+          "import"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Задание принято.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "common.v1.json#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "common.v1.json#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "region": {
+                    "type": "string",
+                    "description": "Регион.",
+                    "pattern": "^[a-z-]+$"
+                  },
+                  "source": {
+                    "enum": [
+                      "geofabrik"
+                    ]
+                  },
+                  "source_url": {
+                    "type": "string",
+                    "description": "URL выгрузки .osm.pbf.",
+                    "format": "uri"
+                  }
+                },
+                "required": [
+                  "region",
+                  "source"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/imports/{import_id}": {
+      "get": {
+        "operationId": "getImport",
+        "summary": "Состояние импорта",
+        "description": "Только роль admin.",
+        "tags": [
+          "import"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "Задание."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Задание.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportJob"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "common.v1.json#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "importHealth",
+        "summary": "Жив ли процесс",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Health"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "importReady",
+        "summary": "Готов ли сервис",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "description": "200, если обязательные зависимости доступны, иначе 503.",
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Ready"
+          },
+          "503": {
+            "description": "Не готов.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Ready"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": "not_ready"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/userBearer"
+      },
+      "serviceBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/serviceBearer"
+      }
+    },
+    "schemas": {
+      "ImportJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "import_id": {
+            "$ref": "common.v1.json#/components/schemas/Uuid"
+          },
+          "region": {
+            "type": "string",
+            "description": "Регион выгрузки.",
+            "pattern": "^[a-z-]+$"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "delivery_failed",
+              "failed"
+            ],
+            "description": "delivery_failed — данные разобраны и сохранены, но catalog не принял пачку; повтор поставки идемпотентен по (osm_type, osm_id)."
+          },
+          "source_checksum": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "SHA-256 выгрузки.",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "seen": {
+                "type": "integer",
+                "description": "Объектов в выгрузке.",
+                "minimum": 0
+              },
+              "created": {
+                "type": "integer",
+                "description": "Новых станций.",
+                "minimum": 0
+              },
+              "updated": {
+                "type": "integer",
+                "description": "Изменённых.",
+                "minimum": 0
+              },
+              "unchanged": {
+                "type": "integer",
+                "description": "Без изменений.",
+                "minimum": 0
+              },
+              "invalid": {
+                "type": "integer",
+                "description": "Отклонено нормализацией.",
+                "minimum": 0
+              },
+              "delivered": {
+                "type": "integer",
+                "description": "Передано в catalog.",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "seen",
+              "created",
+              "updated",
+              "unchanged",
+              "invalid",
+              "delivered"
+            ]
+          },
+          "delivery_attempts": {
+            "type": "integer",
+            "description": "Попыток поставки в catalog.",
+            "minimum": 0
+          },
+          "last_error": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Код."
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "Текст без внутренних адресов."
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "common.v1.json#/components/schemas/DateTime"
+          },
+          "finished_at": {
+            "oneOf": [
+              {
+                "$ref": "common.v1.json#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "import_id",
+          "region",
+          "status",
+          "source_checksum",
+          "stats",
+          "delivery_attempts",
+          "last_error",
+          "created_at",
+          "finished_at"
+        ]
+      }
+    }
+  }
+}

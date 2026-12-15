@@ -1,0 +1,73 @@
+{
+  "example": "trips-get-v3-awaiting",
+  "description": "Учебный пример, итог сценария B. PlanReady v2 пришёл, когда trip ждал v3, и не применён (stale_plan_ready). Затем применён PlanReady v3 (b8c9...0d04): геометрия v3 начинается в P5, along_m=0. Единственный кандидат st-260 (offset 19 300 м), он же watch_station_id.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb007"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb007"
+    },
+    "body": {
+      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+      "status": "awaiting_selection",
+      "route_version": 3,
+      "selected_station_id": null,
+      "missed_station_id": "st-240",
+      "watch_station_id": "st-260",
+      "plan_id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c63",
+      "applied_event_id": "b8c9d0e1-f2a3-4b4c-9d5e-6f7a8b9c0d04",
+      "last_position": {
+        "lat": 45.392,
+        "lon": 26.993,
+        "along_m": 0,
+        "cross_track_m": 0,
+        "recorded_at": "2026-12-15T10:59:00+02:00"
+      },
+      "fuel_estimate_l": 8.158,
+      "pending": null,
+      "no_suitable_reason": null,
+      "candidates": [
+        {
+          "rank": 1,
+          "station_id": "st-260",
+          "name": "Учебная АЗС 260",
+          "location": {
+            "lat": 45.25,
+            "lon": 26.9
+          },
+          "offset_along_route_m": 19300,
+          "distance_to_station_m": 19400,
+          "arrival_at": "2026-12-15T11:14:30+02:00",
+          "timezone": "Europe/Bucharest",
+          "hours_status": "open",
+          "hours_text": "открыто до 22:00",
+          "fuel_at_arrival_l": 6.8,
+          "detour_s": 420,
+          "warnings": [],
+          "explanation": "Ближайшая впереди: 19.4 км, при прибытии около 6.8 л, объезд 7 мин из 10, открыта в 11:14.",
+          "display": {
+            "distance": "19.4 км",
+            "fuel_at_arrival": "≈6.8 л",
+            "detour": "+7 мин",
+            "arrival_local": "11:14",
+            "hours": "открыто до 22:00"
+          }
+        }
+      ],
+      "last_error": null,
+      "display": {
+        "status_text": "Выберите АЗС",
+        "fuel_estimate": "≈8.2 л (оценка)"
+      }
+    }
+  }
+}

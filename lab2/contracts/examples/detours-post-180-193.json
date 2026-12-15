@@ -1,0 +1,45 @@
+{
+  "example": "detours-post-180-193",
+  "description": "Учебный пример объезда. Два маршрута от одной точки до одного финиша: без остановки 10 800 с (180 мин), через st-detour-demo 11 580 с (193 мин). Объезд 780 с = 13 мин. Planner: при max_detour_min=10 (600 с) станция исключена, при 13 (780 с) остаётся (сравнение <=). Внутренний вызов planner -> routing.",
+  "request": {
+    "method": "POST",
+    "path": "/internal/v1/detours",
+    "headers": {
+      "Authorization": "Bearer <service-token>",
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d06"
+    },
+    "body": {
+      "origin": {"lat": 47.1585, "lon": 27.6014},
+      "destination": {"lat": 45.696, "lon": 27.183},
+      "stations": [
+        {"station_id": "st-detour-demo", "location": {"lat": 46.57, "lon": 26.91}}
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d06"
+    },
+    "body": {
+      "base": {"distance_m": 200000, "duration_s": 10800},
+      "results": [
+        {
+          "station_id": "st-detour-demo",
+          "status": "ok",
+          "distance_to_station_m": 130000,
+          "duration_to_station_s": 6120,
+          "distance_via_station_m": 206500,
+          "duration_via_station_s": 11580,
+          "detour_s": 780
+        }
+      ]
+    }
+  },
+  "expected_planner_decisions": [
+    {"max_detour_min": 10, "limit_s": 600, "detour_s": 780, "included": false, "reason": "detour_exceeds_limit"},
+    {"max_detour_min": 13, "limit_s": 780, "detour_s": 780, "included": true, "reason": null}
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "example": "trips-get-replanning",
+  "description": "Учебный пример. Состояние «ожидание»: клиент опрашивает поездку через 2 с после P3. route_version=2 ожидает PlanReady, на экране «Идёт пересчёт». Правило пропуска следит только за watch_station_id (st-240).",
+  "request": {
+    "method": "GET",
+    "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb001"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb001"
+    },
+    "body": {
+      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+      "status": "replanning",
+      "route_version": 2,
+      "selected_station_id": null,
+      "missed_station_id": "st-200",
+      "watch_station_id": "st-240",
+      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+      "applied_event_id": null,
+      "last_position": {
+        "lat": 45.685,
+        "lon": 27.189,
+        "along_m": 201300,
+        "cross_track_m": 25,
+        "recorded_at": "2026-12-15T10:36:00+02:00"
+      },
+      "fuel_estimate_l": 10.909,
+      "pending": {
+        "route_version": 2,
+        "since": "2026-12-15T10:36:01+02:00",
+        "event_id": "7f3c2a10-5b8e-4c1d-9a2f-1e6b0c4d8a01",
+        "behind_station_ids": [
+          "st-100",
+          "st-120",
+          "st-150",
+          "st-170",
+          "st-200"
+        ]
+      },
+      "no_suitable_reason": null,
+      "candidates": [],
+      "last_error": null,
+      "display": {
+        "status_text": "Идёт пересчёт",
+        "fuel_estimate": "≈10.9 л (оценка)"
+      }
+    }
+  }
+}

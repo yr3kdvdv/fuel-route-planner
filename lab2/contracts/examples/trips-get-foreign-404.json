@@ -1,0 +1,29 @@
+{
+  "example": "trips-get-foreign-404",
+  "description": "Учебный пример. Пользователь B с действительным токеном запрашивает поездку пользователя A. Ответ совпадает с ответом для несуществующей поездки (скрывающий 404). В логе trip: owner_mismatch с тем же request_id. Без токена тот же запрос даёт 401.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+    "headers": {
+      "Authorization": "Bearer <access-token-of-user-b>",
+      "X-Request-ID": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c07"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/problem+json",
+      "X-Request-ID": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c07"
+    },
+    "body": {
+      "type": "/v1/problems/not-found",
+      "title": "Ресурс не найден",
+      "status": 404,
+      "detail": "Поездка не найдена.",
+      "instance": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+      "code": "trip_not_found",
+      "request_id": "8b2c3d4e-5f60-4a7b-9c8d-0e1f2a3b4c07"
+    }
+  }
+}

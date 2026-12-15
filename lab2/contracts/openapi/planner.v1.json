@@ -1,0 +1,2772 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fuel Route Planner · planner",
+    "version": "1.0.0",
+    "description": "Отбор и сортировка АЗС, потребитель StopMissed.v1, издатель PlanReady.v1. routing недоступен → 502/504, не «АЗС нет»; vehicle/catalog недоступны → 502/504; planner_db недоступна → 503 и `/ready`=503; брокер не влияет на `/ready`."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8005",
+      "description": "Прямой адрес сервиса во внутренней сети (учебный порт). Все пути, включая /internal/*, /health, /ready."
+    },
+    {
+      "url": "http://localhost:8080",
+      "description": "Шлюз: только внешние пути /v1/* этого сервиса. /internal/*, /health и /ready через шлюз недоступны."
+    }
+  ],
+  "paths": {
+    "/v1/plans": {
+      "post": {
+        "operationId": "createPlan",
+        "summary": "Рассчитать план",
+        "description": "Бюджет 8 с = 3 (routes) + 2 (vehicle ∥ catalog) + 3 (одна волна ≤4 пакетов detours). Нет вариантов — 200 status=no_suitable_stations. Отказ routing — 502/504, no_route — 422.",
+        "tags": [
+          "planner"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "План, включая «Подходящих АЗС нет».",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                },
+                "examples": {
+                  "plans-post-full-tank": {
+                    "summary": "plans-post-full-tank",
+                    "description": "Учебный пример. Те же маршрут и станции, что в plans-post-25l. Полный бак 50 л: запас 642 857.14 м >= 400 000 м, доеду без заправки, АЗС по пути доступны для просмотра.",
+                    "value": {
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c01",
+                      "created_at": "2026-12-15T07:59:58+02:00",
+                      "status": "reachable_without_stop",
+                      "reason": null,
+                      "completeness": "complete",
+                      "unchecked_station_ids": [],
+                      "timezone": "Europe/Bucharest",
+                      "route": {
+                        "distance_m": 400000,
+                        "duration_s": 18000
+                      },
+                      "fuel": {
+                        "fuel_l": 50,
+                        "reserve_l": 5,
+                        "range_m": 642857.1428571428,
+                        "fuel_at_destination_l": 22,
+                        "estimate": true
+                      },
+                      "display": {
+                        "range": "≈643 км",
+                        "summary": "Доедете без заправки. АЗС по пути показаны для просмотра."
+                      },
+                      "candidates": [
+                        {
+                          "rank": 1,
+                          "station_id": "st-170",
+                          "name": "Учебная АЗС 170",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.95,
+                            "lon": 27.12
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 169900,
+                          "distance_from_line_m": 200,
+                          "distance_to_station_m": 170000,
+                          "duration_to_station_s": 7680,
+                          "arrival_at": "2026-12-15T10:08:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 38.1,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 400900,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима, при прибытии 38.1 л (резерв 5 л), объезд 4 мин из 10.",
+                          "display": {
+                            "distance": "170.0 км",
+                            "fuel_at_arrival": "≈38.1 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:08",
+                            "hours": "открыто"
+                          }
+                        },
+                        {
+                          "rank": 2,
+                          "station_id": "st-200",
+                          "name": "Учебная АЗС 200",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.696,
+                            "lon": 27.183
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel",
+                            "lpg"
+                          ],
+                          "offset_along_route_m": 200000,
+                          "distance_from_line_m": 120,
+                          "distance_to_station_m": 200000,
+                          "duration_to_station_s": 9000,
+                          "arrival_at": "2026-12-15T10:30:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 36,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 401000,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима, при прибытии 36 л (резерв 5 л), объезд 4 мин из 10.",
+                          "display": {
+                            "distance": "200.0 км",
+                            "fuel_at_arrival": "≈36.0 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:30",
+                            "hours": "открыто"
+                          }
+                        },
+                        {
+                          "rank": 3,
+                          "station_id": "st-2858",
+                          "name": "Учебная АЗС 285.8",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.15,
+                            "lon": 26.82
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 285600,
+                          "distance_from_line_m": 300,
+                          "distance_to_station_m": 285800,
+                          "duration_to_station_s": 12900,
+                          "fuel_at_arrival_l": 29.994,
+                          "arrival_at": "2026-12-15T11:35:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Достижима, при прибытии 29.994 л (резерв 5 л), объезд 5 мин из 10.",
+                          "warnings": [],
+                          "display": {
+                            "distance": "285.8 км",
+                            "fuel_at_arrival": "≈30.0 л",
+                            "detour": "+5 мин",
+                            "arrival_local": "11:35",
+                            "hours": "открыто"
+                          },
+                          "after_refuel_reaches_destination": true,
+                          "timezone": "Europe/Bucharest"
+                        },
+                        {
+                          "rank": 4,
+                          "station_id": "st-240",
+                          "name": "Учебная АЗС 240",
+                          "brand": null,
+                          "location": {
+                            "lat": 45.4,
+                            "lon": 27.0
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 239800,
+                          "distance_from_line_m": 500,
+                          "distance_to_station_m": 240000,
+                          "duration_to_station_s": 10800,
+                          "arrival_at": "2026-12-15T11:00:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": null,
+                          "hours_status": "unknown",
+                          "fuel_at_arrival_l": 33.2,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18360,
+                          "detour_s": 360,
+                          "distance_via_station_m": 401500,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [
+                            "hours_unknown"
+                          ],
+                          "explanation": "Достижима, при прибытии 33.2 л (резерв 5 л), объезд 6 мин из 10, график неизвестен.",
+                          "display": {
+                            "distance": "240.0 км",
+                            "fuel_at_arrival": "≈33.2 л",
+                            "detour": "+6 мин",
+                            "arrival_local": "11:00",
+                            "hours": "график неизвестен"
+                          }
+                        },
+                        {
+                          "rank": 5,
+                          "station_id": "st-260",
+                          "name": "Учебная АЗС 260",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 259900,
+                          "distance_from_line_m": 350,
+                          "distance_to_station_m": 260000,
+                          "duration_to_station_s": 11700,
+                          "arrival_at": "2026-12-15T11:15:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 31.8,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18420,
+                          "detour_s": 420,
+                          "distance_via_station_m": 401700,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима, при прибытии 31.8 л (резерв 5 л), объезд 7 мин из 10.",
+                          "display": {
+                            "distance": "260.0 км",
+                            "fuel_at_arrival": "≈31.8 л",
+                            "detour": "+7 мин",
+                            "arrival_local": "11:15",
+                            "hours": "открыто"
+                          }
+                        }
+                      ],
+                      "excluded": [
+                        {
+                          "station_id": "st-100",
+                          "reasons": [
+                            "fuel_type_mismatch"
+                          ],
+                          "name": "Учебная АЗС 100",
+                          "brand": "DemoDiesel",
+                          "location": {
+                            "lat": 46.52,
+                            "lon": 26.93
+                          },
+                          "fuel_types": [
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 100000,
+                          "distance_from_line_m": 400,
+                          "explanation": "Только дизель, а у автомобиля бензин."
+                        },
+                        {
+                          "station_id": "st-120",
+                          "reasons": [
+                            "detour_exceeds_limit"
+                          ],
+                          "name": "Учебная АЗС 120",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.35,
+                            "lon": 27.05
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 119600,
+                          "distance_from_line_m": 150,
+                          "distance_to_station_m": 120000,
+                          "duration_to_station_s": 5400,
+                          "fuel_at_arrival_l": 41.6,
+                          "arrival_at": "2026-12-15T09:30:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18780,
+                          "detour_s": 780,
+                          "distance_via_station_m": 404500,
+                          "explanation": "По прямой 150 м от трассы, но заезд по дорогам добавляет 13 мин при лимите 10."
+                        },
+                        {
+                          "station_id": "st-150",
+                          "reasons": [
+                            "closed_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 150",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.1,
+                            "lon": 27.17
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 149900,
+                          "distance_from_line_m": 600,
+                          "distance_to_station_m": 150000,
+                          "duration_to_station_s": 6900,
+                          "fuel_at_arrival_l": 39.5,
+                          "arrival_at": "2026-12-15T09:55:00+02:00",
+                          "opening_hours": "Mo-Su 10:00-20:00",
+                          "hours_status": "closed",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Прибытие в 09:55 по местному времени, станция открывается в 10:00."
+                        }
+                      ]
+                    },
+                    "x-source-file": "../examples/plans-post-full-tank.json#/response/body"
+                  },
+                  "plans-post-25l": {
+                    "summary": "plans-post-25l",
+                    "description": "Учебный пример. Яссы -> условный финиш, путь 400 000 м (условно, не из OSRM). 25 л в баке 50 л, бензин, 7 л/100 км, резерв 5 л, лимит объезда 10 мин. Запас 285 714.29 м < 400 000 м, нужна остановка. Четыре подходящие станции, водитель выбирает одну. Координаты станций условные.",
+                    "value": {
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                      "created_at": "2026-12-15T07:59:58+02:00",
+                      "status": "stop_required",
+                      "reason": null,
+                      "completeness": "complete",
+                      "unchecked_station_ids": [],
+                      "timezone": "Europe/Bucharest",
+                      "route": {
+                        "distance_m": 400000,
+                        "duration_s": 18000
+                      },
+                      "fuel": {
+                        "fuel_l": 25,
+                        "reserve_l": 5,
+                        "range_m": 285714.2857142857,
+                        "fuel_at_destination_l": -3.0,
+                        "estimate": true
+                      },
+                      "display": {
+                        "range": "≈286 км",
+                        "summary": "До финиша без заправки не хватит. Выберите одну из 4 АЗС."
+                      },
+                      "candidates": [
+                        {
+                          "rank": 1,
+                          "station_id": "st-170",
+                          "name": "Учебная АЗС 170",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.95,
+                            "lon": 27.12
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 169900,
+                          "distance_from_line_m": 200,
+                          "distance_to_station_m": 170000,
+                          "duration_to_station_s": 7680,
+                          "arrival_at": "2026-12-15T10:08:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 13.1,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 400900,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима с запасом 8.1 л сверх резерва, объезд 4 мин из 10, открыта круглосуточно.",
+                          "display": {
+                            "distance": "170.0 км",
+                            "fuel_at_arrival": "≈13.1 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:08",
+                            "hours": "круглосуточно"
+                          }
+                        },
+                        {
+                          "rank": 2,
+                          "station_id": "st-200",
+                          "name": "Учебная АЗС 200",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.696,
+                            "lon": 27.183
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel",
+                            "lpg"
+                          ],
+                          "offset_along_route_m": 200000,
+                          "distance_from_line_m": 120,
+                          "distance_to_station_m": 200000,
+                          "duration_to_station_s": 9000,
+                          "arrival_at": "2026-12-15T10:30:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 11.0,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 401000,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима, при прибытии около 11 л, объезд 4 мин, открыта в 10:30 по местному времени.",
+                          "display": {
+                            "distance": "200.0 км",
+                            "fuel_at_arrival": "≈11.0 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:30",
+                            "hours": "открыто до 22:00"
+                          }
+                        },
+                        {
+                          "rank": 3,
+                          "station_id": "st-240",
+                          "name": "Учебная АЗС 240",
+                          "brand": null,
+                          "location": {
+                            "lat": 45.4,
+                            "lon": 27.0
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 239800,
+                          "distance_from_line_m": 500,
+                          "distance_to_station_m": 240000,
+                          "duration_to_station_s": 10800,
+                          "arrival_at": "2026-12-15T11:00:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": null,
+                          "hours_status": "unknown",
+                          "fuel_at_arrival_l": 8.2,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18360,
+                          "detour_s": 360,
+                          "distance_via_station_m": 401500,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [
+                            "hours_unknown"
+                          ],
+                          "explanation": "Достижима, объезд 6 мин. График неизвестен: в источнике нет часов работы, уточните перед поездкой.",
+                          "display": {
+                            "distance": "240.0 км",
+                            "fuel_at_arrival": "≈8.2 л",
+                            "detour": "+6 мин",
+                            "arrival_local": "11:00",
+                            "hours": "график неизвестен"
+                          }
+                        },
+                        {
+                          "rank": 4,
+                          "station_id": "st-260",
+                          "name": "Учебная АЗС 260",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 259900,
+                          "distance_from_line_m": 350,
+                          "distance_to_station_m": 260000,
+                          "duration_to_station_s": 11700,
+                          "arrival_at": "2026-12-15T11:15:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 6.8,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18420,
+                          "detour_s": 420,
+                          "distance_via_station_m": 401700,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима с запасом 1.8 л сверх резерва, объезд 7 мин, открыта в 11:15.",
+                          "display": {
+                            "distance": "260.0 км",
+                            "fuel_at_arrival": "≈6.8 л",
+                            "detour": "+7 мин",
+                            "arrival_local": "11:15",
+                            "hours": "открыто до 22:00"
+                          }
+                        }
+                      ],
+                      "excluded": [
+                        {
+                          "station_id": "st-100",
+                          "reasons": [
+                            "fuel_type_mismatch"
+                          ],
+                          "name": "Учебная АЗС 100",
+                          "brand": "DemoDiesel",
+                          "location": {
+                            "lat": 46.52,
+                            "lon": 26.93
+                          },
+                          "fuel_types": [
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 100000,
+                          "distance_from_line_m": 400,
+                          "explanation": "Только дизель, а у автомобиля бензин."
+                        },
+                        {
+                          "station_id": "st-120",
+                          "reasons": [
+                            "detour_exceeds_limit"
+                          ],
+                          "name": "Учебная АЗС 120",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.35,
+                            "lon": 27.05
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 119600,
+                          "distance_from_line_m": 150,
+                          "distance_to_station_m": 120000,
+                          "duration_to_station_s": 5400,
+                          "fuel_at_arrival_l": 16.6,
+                          "arrival_at": "2026-12-15T09:30:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18780,
+                          "detour_s": 780,
+                          "distance_via_station_m": 404500,
+                          "explanation": "По прямой 150 м от трассы, но заезд по дорогам добавляет 13 мин при лимите 10."
+                        },
+                        {
+                          "station_id": "st-150",
+                          "reasons": [
+                            "closed_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 150",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.1,
+                            "lon": 27.17
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 149900,
+                          "distance_from_line_m": 600,
+                          "distance_to_station_m": 150000,
+                          "duration_to_station_s": 6900,
+                          "fuel_at_arrival_l": 14.5,
+                          "arrival_at": "2026-12-15T09:55:00+02:00",
+                          "opening_hours": "Mo-Su 10:00-20:00",
+                          "hours_status": "closed",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Прибытие в 09:55 по местному времени, станция открывается в 10:00."
+                        },
+                        {
+                          "station_id": "st-2858",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 285.8",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.15,
+                            "lon": 26.82
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 285600,
+                          "distance_from_line_m": 300,
+                          "distance_to_station_m": 285800,
+                          "duration_to_station_s": 12900,
+                          "fuel_at_arrival_l": 4.994,
+                          "arrival_at": "2026-12-15T11:35:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "При прибытии останется 4.994 л, это меньше резерва 5 л. На экране запас ≈286 км, но решение принято по неокруглённым 285 714.29 м < 285 800 м.",
+                          "display": {
+                            "distance": "285.8 км",
+                            "fuel_at_arrival": "≈5.0 л (ниже резерва)"
+                          }
+                        }
+                      ]
+                    },
+                    "x-source-file": "../examples/plans-post-25l.json#/response/body"
+                  },
+                  "plans-post-19l-boundary": {
+                    "summary": "plans-post-19l-boundary",
+                    "description": "Учебный пример границы. 19 л: запас ровно 200 000 м. На st-200 (200 000 м) останется ровно 5.000 л, это допустимо (сравнение >=).",
+                    "value": {
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c03",
+                      "created_at": "2026-12-15T07:59:58+02:00",
+                      "status": "stop_required",
+                      "reason": null,
+                      "completeness": "complete",
+                      "unchecked_station_ids": [],
+                      "timezone": "Europe/Bucharest",
+                      "route": {
+                        "distance_m": 400000,
+                        "duration_s": 18000
+                      },
+                      "fuel": {
+                        "fuel_l": 19,
+                        "reserve_l": 5,
+                        "range_m": 200000.0,
+                        "fuel_at_destination_l": -9,
+                        "estimate": true
+                      },
+                      "display": {
+                        "range": "≈200 км",
+                        "summary": "До финиша без заправки не хватит. Выберите одну из 2 АЗС."
+                      },
+                      "candidates": [
+                        {
+                          "rank": 1,
+                          "station_id": "st-170",
+                          "name": "Учебная АЗС 170",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.95,
+                            "lon": 27.12
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 169900,
+                          "distance_from_line_m": 200,
+                          "distance_to_station_m": 170000,
+                          "duration_to_station_s": 7680,
+                          "arrival_at": "2026-12-15T10:08:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 7.1,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 400900,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима, при прибытии 7.1 л (резерв 5 л), объезд 4 мин из 10.",
+                          "display": {
+                            "distance": "170.0 км",
+                            "fuel_at_arrival": "≈7.1 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:08",
+                            "hours": "открыто"
+                          }
+                        },
+                        {
+                          "rank": 2,
+                          "station_id": "st-200",
+                          "name": "Учебная АЗС 200",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.696,
+                            "lon": 27.183
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel",
+                            "lpg"
+                          ],
+                          "offset_along_route_m": 200000,
+                          "distance_from_line_m": 120,
+                          "distance_to_station_m": 200000,
+                          "duration_to_station_s": 9000,
+                          "arrival_at": "2026-12-15T10:30:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 5,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 401000,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Ровно на границе: при прибытии 5.000 л = резерв 5 л, сравнение >= допускает. Достижима, при прибытии 5 л (резерв 5 л), объезд 4 мин из 10.",
+                          "display": {
+                            "distance": "200.0 км",
+                            "fuel_at_arrival": "≈5.0 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:30",
+                            "hours": "открыто"
+                          }
+                        }
+                      ],
+                      "excluded": [
+                        {
+                          "station_id": "st-100",
+                          "reasons": [
+                            "fuel_type_mismatch"
+                          ],
+                          "name": "Учебная АЗС 100",
+                          "brand": "DemoDiesel",
+                          "location": {
+                            "lat": 46.52,
+                            "lon": 26.93
+                          },
+                          "fuel_types": [
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 100000,
+                          "distance_from_line_m": 400,
+                          "explanation": "Только дизель, а у автомобиля бензин."
+                        },
+                        {
+                          "station_id": "st-120",
+                          "reasons": [
+                            "detour_exceeds_limit"
+                          ],
+                          "name": "Учебная АЗС 120",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.35,
+                            "lon": 27.05
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 119600,
+                          "distance_from_line_m": 150,
+                          "distance_to_station_m": 120000,
+                          "duration_to_station_s": 5400,
+                          "fuel_at_arrival_l": 10.6,
+                          "arrival_at": "2026-12-15T09:30:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18780,
+                          "detour_s": 780,
+                          "distance_via_station_m": 404500,
+                          "explanation": "По прямой 150 м от трассы, но заезд по дорогам добавляет 13 мин при лимите 10."
+                        },
+                        {
+                          "station_id": "st-150",
+                          "reasons": [
+                            "closed_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 150",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.1,
+                            "lon": 27.17
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 149900,
+                          "distance_from_line_m": 600,
+                          "distance_to_station_m": 150000,
+                          "duration_to_station_s": 6900,
+                          "fuel_at_arrival_l": 8.5,
+                          "arrival_at": "2026-12-15T09:55:00+02:00",
+                          "opening_hours": "Mo-Su 10:00-20:00",
+                          "hours_status": "closed",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Прибытие в 09:55 по местному времени, станция открывается в 10:00."
+                        },
+                        {
+                          "station_id": "st-240",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 240",
+                          "brand": null,
+                          "location": {
+                            "lat": 45.4,
+                            "lon": 27.0
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 239800,
+                          "distance_from_line_m": 500,
+                          "distance_to_station_m": 240000,
+                          "duration_to_station_s": 10800,
+                          "fuel_at_arrival_l": 2.2,
+                          "arrival_at": "2026-12-15T11:00:00+02:00",
+                          "opening_hours": null,
+                          "hours_status": "unknown",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18360,
+                          "detour_s": 360,
+                          "distance_via_station_m": 401500,
+                          "explanation": "Исключена: расчётный остаток при прибытии 2.2 л меньше резерва 5 л."
+                        },
+                        {
+                          "station_id": "st-260",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 260",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 259900,
+                          "distance_from_line_m": 350,
+                          "distance_to_station_m": 260000,
+                          "duration_to_station_s": 11700,
+                          "fuel_at_arrival_l": 0.8,
+                          "arrival_at": "2026-12-15T11:15:00+02:00",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18420,
+                          "detour_s": 420,
+                          "distance_via_station_m": 401700,
+                          "explanation": "Исключена: расчётный остаток при прибытии 0.8 л меньше резерва 5 л."
+                        },
+                        {
+                          "station_id": "st-2858",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 285.8",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.15,
+                            "lon": 26.82
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 285600,
+                          "distance_from_line_m": 300,
+                          "distance_to_station_m": 285800,
+                          "duration_to_station_s": 12900,
+                          "fuel_at_arrival_l": -1.006,
+                          "arrival_at": "2026-12-15T11:35:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -1.006 л)."
+                        }
+                      ]
+                    },
+                    "x-source-file": "../examples/plans-post-19l-boundary.json#/response/body"
+                  },
+                  "plans-post-no-suitable": {
+                    "summary": "plans-post-no-suitable",
+                    "description": "Учебный пример. 6 л: запас 14 285.71 м, все станции дальше. Ответ 200 status=no_suitable_stations с причиной, а не ошибка.",
+                    "value": {
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c04",
+                      "created_at": "2026-12-15T07:59:58+02:00",
+                      "status": "no_suitable_stations",
+                      "reason": {
+                        "code": "all_beyond_range",
+                        "message": "Все станции с бензином дальше запаса хода с учётом резерва 5 л."
+                      },
+                      "completeness": "complete",
+                      "unchecked_station_ids": [],
+                      "timezone": "Europe/Bucharest",
+                      "route": {
+                        "distance_m": 400000,
+                        "duration_s": 18000
+                      },
+                      "fuel": {
+                        "fuel_l": 6,
+                        "reserve_l": 5,
+                        "range_m": 14285.714285714286,
+                        "fuel_at_destination_l": -22,
+                        "estimate": true
+                      },
+                      "display": {
+                        "range": "≈14 км",
+                        "summary": "Подходящих АЗС нет: все станции дальше запаса хода."
+                      },
+                      "candidates": [],
+                      "excluded": [
+                        {
+                          "station_id": "st-100",
+                          "reasons": [
+                            "fuel_type_mismatch"
+                          ],
+                          "name": "Учебная АЗС 100",
+                          "brand": "DemoDiesel",
+                          "location": {
+                            "lat": 46.52,
+                            "lon": 26.93
+                          },
+                          "fuel_types": [
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 100000,
+                          "distance_from_line_m": 400,
+                          "explanation": "Только дизель, а у автомобиля бензин."
+                        },
+                        {
+                          "station_id": "st-120",
+                          "reasons": [
+                            "below_reserve_at_arrival",
+                            "detour_exceeds_limit"
+                          ],
+                          "name": "Учебная АЗС 120",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.35,
+                            "lon": 27.05
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 119600,
+                          "distance_from_line_m": 150,
+                          "distance_to_station_m": 120000,
+                          "duration_to_station_s": 5400,
+                          "fuel_at_arrival_l": -2.4,
+                          "arrival_at": "2026-12-15T09:30:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18780,
+                          "detour_s": 780,
+                          "distance_via_station_m": 404500,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -2.4 л); объезд 13 мин при лимите 10."
+                        },
+                        {
+                          "station_id": "st-150",
+                          "reasons": [
+                            "below_reserve_at_arrival",
+                            "closed_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 150",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.1,
+                            "lon": 27.17
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 149900,
+                          "distance_from_line_m": 600,
+                          "distance_to_station_m": 150000,
+                          "duration_to_station_s": 6900,
+                          "fuel_at_arrival_l": -4.5,
+                          "arrival_at": "2026-12-15T09:55:00+02:00",
+                          "opening_hours": "Mo-Su 10:00-20:00",
+                          "hours_status": "closed",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -4.5 л); закрыта к прибытию."
+                        },
+                        {
+                          "station_id": "st-170",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 170",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.95,
+                            "lon": 27.12
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 169900,
+                          "distance_from_line_m": 200,
+                          "distance_to_station_m": 170000,
+                          "duration_to_station_s": 7680,
+                          "fuel_at_arrival_l": -5.9,
+                          "arrival_at": "2026-12-15T10:08:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 400900,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -5.9 л)."
+                        },
+                        {
+                          "station_id": "st-200",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 200",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.696,
+                            "lon": 27.183
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel",
+                            "lpg"
+                          ],
+                          "offset_along_route_m": 200000,
+                          "distance_from_line_m": 120,
+                          "distance_to_station_m": 200000,
+                          "duration_to_station_s": 9000,
+                          "fuel_at_arrival_l": -8,
+                          "arrival_at": "2026-12-15T10:30:00+02:00",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 401000,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -8 л)."
+                        },
+                        {
+                          "station_id": "st-240",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 240",
+                          "brand": null,
+                          "location": {
+                            "lat": 45.4,
+                            "lon": 27.0
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 239800,
+                          "distance_from_line_m": 500,
+                          "distance_to_station_m": 240000,
+                          "duration_to_station_s": 10800,
+                          "fuel_at_arrival_l": -10.8,
+                          "arrival_at": "2026-12-15T11:00:00+02:00",
+                          "opening_hours": null,
+                          "hours_status": "unknown",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18360,
+                          "detour_s": 360,
+                          "distance_via_station_m": 401500,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -10.8 л)."
+                        },
+                        {
+                          "station_id": "st-260",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 260",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 259900,
+                          "distance_from_line_m": 350,
+                          "distance_to_station_m": 260000,
+                          "duration_to_station_s": 11700,
+                          "fuel_at_arrival_l": -12.2,
+                          "arrival_at": "2026-12-15T11:15:00+02:00",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18420,
+                          "detour_s": 420,
+                          "distance_via_station_m": 401700,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -12.2 л)."
+                        },
+                        {
+                          "station_id": "st-2858",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 285.8",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.15,
+                            "lon": 26.82
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 285600,
+                          "distance_from_line_m": 300,
+                          "distance_to_station_m": 285800,
+                          "duration_to_station_s": 12900,
+                          "fuel_at_arrival_l": -14.006,
+                          "arrival_at": "2026-12-15T11:35:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Исключена: топлива не хватит даже доехать (расчётный остаток -14.006 л)."
+                        }
+                      ]
+                    },
+                    "x-source-file": "../examples/plans-post-no-suitable.json#/response/body"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "502": {
+            "$ref": "common.v1.json#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          },
+          "404": {
+            "description": "Ресурса нет **или он принадлежит другому пользователю** (скрывающий 404, тело одинаковое).",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 404
+                        },
+                        "code": {
+                          "enum": [
+                            "trip_not_found",
+                            "plan_not_found",
+                            "vehicle_not_found",
+                            "model_not_found",
+                            "station_not_found",
+                            "import_not_found",
+                            "no_route"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "plans-post-foreign-vehicle-404": {
+                    "summary": "plans-post-foreign-vehicle-404",
+                    "description": "Учебный пример. Пользователь B передаёт vehicle_id профиля пользователя A. Planner вызывает vehicle с сервисным токеном и X-On-Behalf-Of = sub пользователя B. Vehicle видит чужого владельца и отвечает скрывающим 404, planner возвращает клиенту 404 vehicle_not_found. В логе vehicle: owner_mismatch с тем же request_id.",
+                    "value": {
+                      "type": "/v1/problems/not-found",
+                      "title": "Ресурс не найден",
+                      "status": 404,
+                      "detail": "Профиль автомобиля не найден.",
+                      "instance": "/v1/plans",
+                      "code": "vehicle_not_found",
+                      "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d11"
+                    },
+                    "x-source-file": "../examples/plans-post-foreign-vehicle-404.json#/response/body"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Семантически неверный ввод (например, топливо больше бака) или `no_route`.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 422
+                        },
+                        "code": {
+                          "enum": [
+                            "validation_failed",
+                            "no_route"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "plans-post-fuel-exceeds-tank-422": {
+                    "summary": "plans-post-fuel-exceeds-tank-422",
+                    "description": "Учебный пример. Остаток 60 л больше бака 50 л. Это 422 (смысл неверен), а не 400 (формат верен). Ошибка проверки vehicle возвращается как есть, planner маршрут не строит.",
+                    "value": {
+                      "type": "/v1/problems/validation",
+                      "title": "Неверные входные данные",
+                      "status": 422,
+                      "detail": "Остаток топлива больше объёма бака.",
+                      "instance": "/v1/plans",
+                      "code": "validation_failed",
+                      "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d09",
+                      "errors": [
+                        {
+                          "field": "fuel.fuel_l",
+                          "code": "exceeds_tank"
+                        }
+                      ]
+                    },
+                    "x-source-file": "../examples/plans-post-fuel-exceeds-tank-422.json#/response/body"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Зависимость не ответила вовремя. Это «Не удалось рассчитать», а не «АЗС нет».",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 504
+                        },
+                        "code": {
+                          "enum": [
+                            "routing_timeout",
+                            "catalog_timeout",
+                            "vehicle_timeout",
+                            "planner_timeout",
+                            "osrm_timeout",
+                            "partial_dependency_timeout"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "plans-post-routing-timeout-504": {
+                    "summary": "plans-post-routing-timeout-504",
+                    "description": "Учебный пример. Тот же запрос, что plans-post-25l, но routing не ответил за 3 с на базовый путь. Это «Не удалось рассчитать маршрут» (504 problem+json), а не «Подходящих АЗС нет». Без stack trace и внутренних адресов.",
+                    "value": {
+                      "type": "/v1/problems/dependency-timeout",
+                      "title": "Сервис маршрутов не ответил вовремя",
+                      "status": 504,
+                      "detail": "Не удалось рассчитать маршрут. Повторите запрос позже.",
+                      "instance": "/v1/plans",
+                      "code": "routing_timeout",
+                      "request_id": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+                    },
+                    "x-source-file": "../examples/plans-post-routing-timeout-504.json#/response/body"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "origin": {
+                    "$ref": "common.v1.json#/components/schemas/Point"
+                  },
+                  "destination": {
+                    "$ref": "common.v1.json#/components/schemas/Point"
+                  },
+                  "departure_at": {
+                    "$ref": "common.v1.json#/components/schemas/DateTime"
+                  },
+                  "vehicle_id": {
+                    "$ref": "common.v1.json#/components/schemas/Uuid"
+                  },
+                  "vehicle": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "fuel_type": {
+                        "$ref": "common.v1.json#/components/schemas/FuelType"
+                      },
+                      "tank_l": {
+                        "type": "number",
+                        "description": "Литры, объём бака.",
+                        "exclusiveMinimum": 0,
+                        "maximum": 500
+                      },
+                      "consumption_l_per_100km": {
+                        "type": "number",
+                        "description": "Литры на 100 км.",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [
+                      "fuel_type",
+                      "tank_l",
+                      "consumption_l_per_100km"
+                    ]
+                  },
+                  "fuel": {
+                    "$ref": "common.v1.json#/components/schemas/FuelInput"
+                  },
+                  "reserve_l": {
+                    "type": "number",
+                    "description": "Литры.",
+                    "minimum": 0
+                  },
+                  "max_detour_min": {
+                    "type": "number",
+                    "description": "Минуты, ввод водителя.",
+                    "minimum": 0,
+                    "maximum": 120
+                  },
+                  "corridor_buffer_m": {
+                    "type": "number",
+                    "description": "Метры, по умолчанию 2000.",
+                    "minimum": 100,
+                    "maximum": 10000
+                  }
+                },
+                "required": [
+                  "origin",
+                  "destination",
+                  "departure_at",
+                  "fuel",
+                  "reserve_l",
+                  "max_detour_min"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "vehicle_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "vehicle"
+                    ]
+                  }
+                ],
+                "description": "owner_id запрещён (additionalProperties=false → 400 owner_id_forbidden)."
+              },
+              "examples": {
+                "plans-post-full-tank": {
+                  "summary": "plans-post-full-tank",
+                  "description": "Учебный пример. Те же маршрут и станции, что в plans-post-25l. Полный бак 50 л: запас 642 857.14 м >= 400 000 м, доеду без заправки, АЗС по пути доступны для просмотра.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle": {
+                      "fuel_type": "petrol",
+                      "tank_l": 50,
+                      "consumption_l_per_100km": 7
+                    },
+                    "fuel": {
+                      "full_tank": true
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-full-tank.json#/request/body"
+                },
+                "plans-post-25l": {
+                  "summary": "plans-post-25l",
+                  "description": "Учебный пример. Яссы -> условный финиш, путь 400 000 м (условно, не из OSRM). 25 л в баке 50 л, бензин, 7 л/100 км, резерв 5 л, лимит объезда 10 мин. Запас 285 714.29 м < 400 000 м, нужна остановка. Четыре подходящие станции, водитель выбирает одну. Координаты станций условные.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle": {
+                      "fuel_type": "petrol",
+                      "tank_l": 50,
+                      "consumption_l_per_100km": 7
+                    },
+                    "fuel": {
+                      "fuel_l": 25
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-25l.json#/request/body"
+                },
+                "plans-post-19l-boundary": {
+                  "summary": "plans-post-19l-boundary",
+                  "description": "Учебный пример границы. 19 л: запас ровно 200 000 м. На st-200 (200 000 м) останется ровно 5.000 л, это допустимо (сравнение >=).",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle": {
+                      "fuel_type": "petrol",
+                      "tank_l": 50,
+                      "consumption_l_per_100km": 7
+                    },
+                    "fuel": {
+                      "fuel_l": 19
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-19l-boundary.json#/request/body"
+                },
+                "plans-post-no-suitable": {
+                  "summary": "plans-post-no-suitable",
+                  "description": "Учебный пример. 6 л: запас 14 285.71 м, все станции дальше. Ответ 200 status=no_suitable_stations с причиной, а не ошибка.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle": {
+                      "fuel_type": "petrol",
+                      "tank_l": 50,
+                      "consumption_l_per_100km": 7
+                    },
+                    "fuel": {
+                      "fuel_l": 6
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-no-suitable.json#/request/body"
+                },
+                "plans-post-fuel-exceeds-tank-422": {
+                  "summary": "plans-post-fuel-exceeds-tank-422",
+                  "description": "Учебный пример. Остаток 60 л больше бака 50 л. Это 422 (смысл неверен), а не 400 (формат верен). Ошибка проверки vehicle возвращается как есть, planner маршрут не строит.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle": {
+                      "fuel_type": "petrol",
+                      "tank_l": 50,
+                      "consumption_l_per_100km": 7
+                    },
+                    "fuel": {
+                      "fuel_l": 60
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-fuel-exceeds-tank-422.json#/request/body"
+                },
+                "plans-post-foreign-vehicle-404": {
+                  "summary": "plans-post-foreign-vehicle-404",
+                  "description": "Учебный пример. Пользователь B передаёт vehicle_id профиля пользователя A. Planner вызывает vehicle с сервисным токеном и X-On-Behalf-Of = sub пользователя B. Vehicle видит чужого владельца и отвечает скрывающим 404, planner возвращает клиенту 404 vehicle_not_found. В логе vehicle: owner_mismatch с тем же request_id.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e81",
+                    "fuel": {
+                      "fuel_l": 25
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-foreign-vehicle-404.json#/request/body"
+                },
+                "plans-post-routing-timeout-504": {
+                  "summary": "plans-post-routing-timeout-504",
+                  "description": "Учебный пример. Тот же запрос, что plans-post-25l, но routing не ответил за 3 с на базовый путь. Это «Не удалось рассчитать маршрут» (504 problem+json), а не «Подходящих АЗС нет». Без stack trace и внутренних адресов.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 44.4268,
+                      "lon": 26.1025
+                    },
+                    "departure_at": "2026-12-15T08:00:00+02:00",
+                    "vehicle": {
+                      "fuel_type": "petrol",
+                      "tank_l": 50,
+                      "consumption_l_per_100km": 7
+                    },
+                    "fuel": {
+                      "fuel_l": 25
+                    },
+                    "reserve_l": 5,
+                    "max_detour_min": 10
+                  },
+                  "x-source-file": "../examples/plans-post-routing-timeout-504.json#/request/body"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plans/{plan_id}": {
+      "get": {
+        "operationId": "getPlan",
+        "summary": "План",
+        "description": "Чужой — скрывающий 404.",
+        "tags": [
+          "planner"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "План."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "План.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/internal/v1/plans/{plan_id}": {
+      "get": {
+        "operationId": "getPlanInternal",
+        "summary": "План для trip",
+        "description": "Внутренний (trip). Владелец сверяется с X-On-Behalf-Of; чужой — 404 plan_not_found.",
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/Uuid"
+            },
+            "description": "План."
+          },
+          {
+            "$ref": "common.v1.json#/components/parameters/XOnBehalfOf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "План с геометрией и ограничениями.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalPlan"
+                },
+                "examples": {
+                  "plans-get-internal-25l": {
+                    "summary": "plans-get-internal-25l",
+                    "description": "Учебный пример. trip при POST /v1/trips забирает план 25 л: сервисный токен svc:trip + X-On-Behalf-Of = владелец. InternalPlan = Plan + геометрия маршрута (GeoJSON, условные точки через станции), constraints (из них trip собирает снимок StopMissed) и destination.",
+                    "value": {
+                      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+                      "created_at": "2026-12-15T07:59:58+02:00",
+                      "status": "stop_required",
+                      "reason": null,
+                      "completeness": "complete",
+                      "unchecked_station_ids": [],
+                      "timezone": "Europe/Bucharest",
+                      "route": {
+                        "distance_m": 400000,
+                        "duration_s": 18000,
+                        "geometry": {
+                          "type": "LineString",
+                          "coordinates": [
+                            [
+                              27.6014,
+                              47.1585
+                            ],
+                            [
+                              27.12,
+                              45.95
+                            ],
+                            [
+                              27.183,
+                              45.696
+                            ],
+                            [
+                              27.0,
+                              45.4
+                            ],
+                            [
+                              26.9,
+                              45.25
+                            ],
+                            [
+                              26.82,
+                              45.15
+                            ],
+                            [
+                              26.1025,
+                              44.4268
+                            ]
+                          ]
+                        }
+                      },
+                      "fuel": {
+                        "fuel_l": 25,
+                        "reserve_l": 5,
+                        "range_m": 285714.2857142857,
+                        "fuel_at_destination_l": -3.0,
+                        "estimate": true
+                      },
+                      "display": {
+                        "range": "≈286 км",
+                        "summary": "До финиша без заправки не хватит. Выберите одну из 4 АЗС."
+                      },
+                      "candidates": [
+                        {
+                          "rank": 1,
+                          "station_id": "st-170",
+                          "name": "Учебная АЗС 170",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.95,
+                            "lon": 27.12
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 169900,
+                          "distance_from_line_m": 200,
+                          "distance_to_station_m": 170000,
+                          "duration_to_station_s": 7680,
+                          "arrival_at": "2026-12-15T10:08:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 13.1,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 400900,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима с запасом 8.1 л сверх резерва, объезд 4 мин из 10, открыта круглосуточно.",
+                          "display": {
+                            "distance": "170.0 км",
+                            "fuel_at_arrival": "≈13.1 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:08",
+                            "hours": "круглосуточно"
+                          }
+                        },
+                        {
+                          "rank": 2,
+                          "station_id": "st-200",
+                          "name": "Учебная АЗС 200",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.696,
+                            "lon": 27.183
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel",
+                            "lpg"
+                          ],
+                          "offset_along_route_m": 200000,
+                          "distance_from_line_m": 120,
+                          "distance_to_station_m": 200000,
+                          "duration_to_station_s": 9000,
+                          "arrival_at": "2026-12-15T10:30:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 11.0,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18240,
+                          "detour_s": 240,
+                          "distance_via_station_m": 401000,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима, при прибытии около 11 л, объезд 4 мин, открыта в 10:30 по местному времени.",
+                          "display": {
+                            "distance": "200.0 км",
+                            "fuel_at_arrival": "≈11.0 л",
+                            "detour": "+4 мин",
+                            "arrival_local": "10:30",
+                            "hours": "открыто до 22:00"
+                          }
+                        },
+                        {
+                          "rank": 3,
+                          "station_id": "st-240",
+                          "name": "Учебная АЗС 240",
+                          "brand": null,
+                          "location": {
+                            "lat": 45.4,
+                            "lon": 27.0
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 239800,
+                          "distance_from_line_m": 500,
+                          "distance_to_station_m": 240000,
+                          "duration_to_station_s": 10800,
+                          "arrival_at": "2026-12-15T11:00:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": null,
+                          "hours_status": "unknown",
+                          "fuel_at_arrival_l": 8.2,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18360,
+                          "detour_s": 360,
+                          "distance_via_station_m": 401500,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [
+                            "hours_unknown"
+                          ],
+                          "explanation": "Достижима, объезд 6 мин. График неизвестен: в источнике нет часов работы, уточните перед поездкой.",
+                          "display": {
+                            "distance": "240.0 км",
+                            "fuel_at_arrival": "≈8.2 л",
+                            "detour": "+6 мин",
+                            "arrival_local": "11:00",
+                            "hours": "график неизвестен"
+                          }
+                        },
+                        {
+                          "rank": 4,
+                          "station_id": "st-260",
+                          "name": "Учебная АЗС 260",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.25,
+                            "lon": 26.9
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 259900,
+                          "distance_from_line_m": 350,
+                          "distance_to_station_m": 260000,
+                          "duration_to_station_s": 11700,
+                          "arrival_at": "2026-12-15T11:15:00+02:00",
+                          "timezone": "Europe/Bucharest",
+                          "opening_hours": "Mo-Su 06:00-22:00",
+                          "hours_status": "open",
+                          "fuel_at_arrival_l": 6.8,
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18420,
+                          "detour_s": 420,
+                          "distance_via_station_m": 401700,
+                          "after_refuel_reaches_destination": true,
+                          "warnings": [],
+                          "explanation": "Достижима с запасом 1.8 л сверх резерва, объезд 7 мин, открыта в 11:15.",
+                          "display": {
+                            "distance": "260.0 км",
+                            "fuel_at_arrival": "≈6.8 л",
+                            "detour": "+7 мин",
+                            "arrival_local": "11:15",
+                            "hours": "открыто до 22:00"
+                          }
+                        }
+                      ],
+                      "excluded": [
+                        {
+                          "station_id": "st-100",
+                          "reasons": [
+                            "fuel_type_mismatch"
+                          ],
+                          "name": "Учебная АЗС 100",
+                          "brand": "DemoDiesel",
+                          "location": {
+                            "lat": 46.52,
+                            "lon": 26.93
+                          },
+                          "fuel_types": [
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 100000,
+                          "distance_from_line_m": 400,
+                          "explanation": "Только дизель, а у автомобиля бензин."
+                        },
+                        {
+                          "station_id": "st-120",
+                          "reasons": [
+                            "detour_exceeds_limit"
+                          ],
+                          "name": "Учебная АЗС 120",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.35,
+                            "lon": 27.05
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 119600,
+                          "distance_from_line_m": 150,
+                          "distance_to_station_m": 120000,
+                          "duration_to_station_s": 5400,
+                          "fuel_at_arrival_l": 16.6,
+                          "arrival_at": "2026-12-15T09:30:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18780,
+                          "detour_s": 780,
+                          "distance_via_station_m": 404500,
+                          "explanation": "По прямой 150 м от трассы, но заезд по дорогам добавляет 13 мин при лимите 10."
+                        },
+                        {
+                          "station_id": "st-150",
+                          "reasons": [
+                            "closed_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 150",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 46.1,
+                            "lon": 27.17
+                          },
+                          "fuel_types": [
+                            "petrol"
+                          ],
+                          "offset_along_route_m": 149900,
+                          "distance_from_line_m": 600,
+                          "distance_to_station_m": 150000,
+                          "duration_to_station_s": 6900,
+                          "fuel_at_arrival_l": 14.5,
+                          "arrival_at": "2026-12-15T09:55:00+02:00",
+                          "opening_hours": "Mo-Su 10:00-20:00",
+                          "hours_status": "closed",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "Прибытие в 09:55 по местному времени, станция открывается в 10:00."
+                        },
+                        {
+                          "station_id": "st-2858",
+                          "reasons": [
+                            "below_reserve_at_arrival"
+                          ],
+                          "name": "Учебная АЗС 285.8",
+                          "brand": "DemoFuel",
+                          "location": {
+                            "lat": 45.15,
+                            "lon": 26.82
+                          },
+                          "fuel_types": [
+                            "petrol",
+                            "diesel"
+                          ],
+                          "offset_along_route_m": 285600,
+                          "distance_from_line_m": 300,
+                          "distance_to_station_m": 285800,
+                          "duration_to_station_s": 12900,
+                          "fuel_at_arrival_l": 4.994,
+                          "arrival_at": "2026-12-15T11:35:00+02:00",
+                          "opening_hours": "24/7",
+                          "hours_status": "open",
+                          "base_duration_s": 18000,
+                          "duration_via_station_s": 18300,
+                          "detour_s": 300,
+                          "distance_via_station_m": 401200,
+                          "explanation": "При прибытии останется 4.994 л, это меньше резерва 5 л. На экране запас ≈286 км, но решение принято по неокруглённым 285 714.29 м < 285 800 м.",
+                          "display": {
+                            "distance": "285.8 км",
+                            "fuel_at_arrival": "≈5.0 л (ниже резерва)"
+                          }
+                        }
+                      ],
+                      "constraints": {
+                        "fuel_type": "petrol",
+                        "tank_l": 50,
+                        "consumption_l_per_100km": 7,
+                        "reserve_l": 5,
+                        "max_detour_min": 10,
+                        "timezone": "Europe/Bucharest"
+                      },
+                      "destination": {
+                        "lat": 44.4268,
+                        "lon": 26.1025
+                      }
+                    },
+                    "x-source-file": "../examples/plans-get-internal-25l.json#/response/body"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "common.v1.json#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "plannerHealth",
+        "summary": "Жив ли процесс",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Health"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "plannerReady",
+        "summary": "Готов ли сервис",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "description": "200, если обязательные зависимости доступны, иначе 503.",
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Ready"
+          },
+          "503": {
+            "description": "Не готов.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Ready"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": "not_ready"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/userBearer"
+      },
+      "serviceBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/serviceBearer"
+      }
+    },
+    "schemas": {
+      "Plan": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "plan_id": {
+            "$ref": "common.v1.json#/components/schemas/Uuid"
+          },
+          "created_at": {
+            "$ref": "common.v1.json#/components/schemas/DateTime"
+          },
+          "status": {
+            "enum": [
+              "reachable_without_stop",
+              "stop_required",
+              "no_suitable_stations"
+            ],
+            "description": "no_suitable_stations — 200, отдельно от ошибок 502/504."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "no_stations_in_corridor",
+                      "no_matching_fuel",
+                      "all_beyond_range",
+                      "all_exceed_detour",
+                      "all_closed_at_arrival",
+                      "mixed"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completeness": {
+            "enum": [
+              "complete",
+              "partial"
+            ]
+          },
+          "unchecked_station_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/components/schemas/StationId"
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA-зона расчёта.",
+            "minLength": 1
+          },
+          "route": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "distance_m": {
+                "type": "number",
+                "description": "Метры.",
+                "minimum": 0
+              },
+              "duration_s": {
+                "type": "number",
+                "description": "Секунды.",
+                "minimum": 0
+              },
+              "geometry": {
+                "$ref": "common.v1.json#/components/schemas/LineString"
+              }
+            },
+            "required": [
+              "distance_m",
+              "duration_s"
+            ]
+          },
+          "fuel": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fuel_l": {
+                "type": "number",
+                "description": "Литры.",
+                "minimum": 0
+              },
+              "reserve_l": {
+                "type": "number",
+                "description": "Литры.",
+                "minimum": 0
+              },
+              "range_m": {
+                "type": "number",
+                "description": "Метры, неокруглённые.",
+                "minimum": 0
+              },
+              "fuel_at_destination_l": {
+                "type": "number",
+                "description": "Литры на финише, < 0 — не хватает."
+              },
+              "estimate": {
+                "const": true
+              }
+            },
+            "required": [
+              "fuel_l",
+              "reserve_l",
+              "range_m",
+              "fuel_at_destination_l",
+              "estimate"
+            ]
+          },
+          "display": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "range": {
+                "type": "string",
+                "description": "≈км, только для показа."
+              },
+              "summary": {
+                "type": "string",
+                "description": "Итог для водителя."
+              }
+            },
+            "required": [
+              "range",
+              "summary"
+            ]
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Excluded"
+            }
+          },
+          "constraints": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fuel_type": {
+                "$ref": "common.v1.json#/components/schemas/FuelType"
+              },
+              "tank_l": {
+                "type": "number",
+                "description": "Литры, объём бака.",
+                "exclusiveMinimum": 0
+              },
+              "consumption_l_per_100km": {
+                "type": "number",
+                "description": "Литры на 100 км.",
+                "exclusiveMinimum": 0
+              },
+              "reserve_l": {
+                "type": "number",
+                "description": "Литры резерва.",
+                "minimum": 0
+              },
+              "max_detour_min": {
+                "type": "number",
+                "description": "Минуты.",
+                "minimum": 0,
+                "maximum": 120
+              },
+              "timezone": {
+                "type": "string",
+                "description": "IANA-зона расчёта (часы работы станций). Trip берёт её отсюда для снимка StopMissed.",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "fuel_type",
+              "tank_l",
+              "consumption_l_per_100km",
+              "reserve_l",
+              "max_detour_min",
+              "timezone"
+            ],
+            "description": "Ограничения расчёта. fuel_type, tank_l и consumption_l_per_100km — из ответа vehicle (/v1/range.vehicle) или из запроса."
+          },
+          "destination": {
+            "$ref": "common.v1.json#/components/schemas/Point"
+          }
+        },
+        "required": [
+          "plan_id",
+          "created_at",
+          "status",
+          "reason",
+          "completeness",
+          "unchecked_station_ids",
+          "timezone",
+          "route",
+          "fuel",
+          "display",
+          "candidates",
+          "excluded"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "no_suitable_stations"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "reason": {
+                  "type": "object"
+                },
+                "completeness": {
+                  "const": "complete"
+                },
+                "candidates": {
+                  "maxItems": 0
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "reason": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "stop_required"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "candidates": {
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "completeness": {
+                  "const": "partial"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "candidates": {
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "InternalPlan": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Plan"
+          },
+          {
+            "required": [
+              "constraints",
+              "destination"
+            ],
+            "properties": {
+              "route": {
+                "required": [
+                  "distance_m",
+                  "duration_s",
+                  "geometry"
+                ]
+              },
+              "constraints": {
+                "type": "object"
+              },
+              "destination": {
+                "type": "object"
+              },
+              "candidates": {
+                "items": {
+                  "required": [
+                    "offset_along_route_m"
+                  ]
+                }
+              },
+              "excluded": {
+                "items": {
+                  "required": [
+                    "offset_along_route_m"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "description": "Plan + обязательные геометрия маршрута, offset_along_route_m всех станций, constraints и destination (для trip: из них собирается снимок StopMissed)."
+      },
+      "Candidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "description": "Позиция после сортировки (detour_s, distance_to_station_m, station_id).",
+            "minimum": 1
+          },
+          "station_id": {
+            "$ref": "common.v1.json#/components/schemas/StationId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "brand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "$ref": "common.v1.json#/components/schemas/Point"
+          },
+          "fuel_types": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/components/schemas/FuelType"
+            },
+            "minItems": 1
+          },
+          "offset_along_route_m": {
+            "type": "number",
+            "description": "Метры вдоль маршрута.",
+            "minimum": 0
+          },
+          "distance_from_line_m": {
+            "type": "number",
+            "description": "Метры по прямой до линии.",
+            "minimum": 0
+          },
+          "distance_to_station_m": {
+            "type": "number",
+            "description": "Метры по дороге до станции.",
+            "minimum": 0
+          },
+          "duration_to_station_s": {
+            "type": "number",
+            "description": "Секунды.",
+            "minimum": 0
+          },
+          "arrival_at": {
+            "$ref": "common.v1.json#/components/schemas/DateTime"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA.",
+            "minLength": 1
+          },
+          "opening_hours": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hours_status": {
+            "enum": [
+              "open",
+              "unknown"
+            ],
+            "description": "closed в кандидатах невозможен; unknown — с warnings hours_unknown."
+          },
+          "fuel_at_arrival_l": {
+            "type": "number",
+            "description": "Литры при прибытии, неокруглённые; ≥ reserve_l.",
+            "minimum": 0
+          },
+          "base_duration_s": {
+            "type": "number",
+            "description": "Секунды без остановки.",
+            "minimum": 0
+          },
+          "duration_via_station_s": {
+            "type": "number",
+            "description": "Секунды через станцию.",
+            "minimum": 0
+          },
+          "detour_s": {
+            "type": "number",
+            "description": "Секунды объезда ≤ max_detour_min×60."
+          },
+          "distance_via_station_m": {
+            "type": "number",
+            "description": "Метры через станцию.",
+            "minimum": 0
+          },
+          "after_refuel_reaches_destination": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "hours_unknown",
+                "refuel_not_enough_to_destination"
+              ]
+            }
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Почему предложена.",
+            "minLength": 1
+          },
+          "display": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "distance": {
+                "type": "string",
+                "description": "км, округлено."
+              },
+              "fuel_at_arrival": {
+                "type": "string",
+                "description": "л, округлено."
+              },
+              "detour": {
+                "type": "string",
+                "description": "мин."
+              },
+              "arrival_local": {
+                "type": "string",
+                "description": "ЧЧ:ММ местного времени."
+              },
+              "hours": {
+                "type": "string",
+                "description": "Текст графика."
+              }
+            },
+            "required": [
+              "distance",
+              "fuel_at_arrival",
+              "detour",
+              "arrival_local",
+              "hours"
+            ]
+          }
+        },
+        "required": [
+          "rank",
+          "station_id",
+          "name",
+          "brand",
+          "location",
+          "fuel_types",
+          "offset_along_route_m",
+          "distance_from_line_m",
+          "distance_to_station_m",
+          "duration_to_station_s",
+          "arrival_at",
+          "timezone",
+          "opening_hours",
+          "hours_status",
+          "fuel_at_arrival_l",
+          "base_duration_s",
+          "duration_via_station_s",
+          "detour_s",
+          "distance_via_station_m",
+          "after_refuel_reaches_destination",
+          "warnings",
+          "explanation",
+          "display"
+        ],
+        "if": {
+          "properties": {
+            "hours_status": {
+              "const": "unknown"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "warnings": {
+              "contains": {
+                "const": "hours_unknown"
+              }
+            }
+          }
+        }
+      },
+      "Excluded": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "station_id": {
+            "$ref": "common.v1.json#/components/schemas/StationId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "brand": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "$ref": "common.v1.json#/components/schemas/Point"
+          },
+          "fuel_types": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/components/schemas/FuelType"
+            },
+            "minItems": 1
+          },
+          "offset_along_route_m": {
+            "type": "number",
+            "description": "Метры вдоль маршрута.",
+            "minimum": 0
+          },
+          "distance_from_line_m": {
+            "type": "number",
+            "description": "Метры по прямой до линии.",
+            "minimum": 0
+          },
+          "distance_to_station_m": {
+            "type": "number",
+            "description": "Метры по дороге до станции.",
+            "minimum": 0
+          },
+          "duration_to_station_s": {
+            "type": "number",
+            "description": "Секунды.",
+            "minimum": 0
+          },
+          "arrival_at": {
+            "$ref": "common.v1.json#/components/schemas/DateTime"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA.",
+            "minLength": 1
+          },
+          "opening_hours": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hours_status": {
+            "$ref": "common.v1.json#/components/schemas/HoursStatus"
+          },
+          "fuel_at_arrival_l": {
+            "type": "number",
+            "description": "Литры, может быть < 0."
+          },
+          "base_duration_s": {
+            "type": "number",
+            "description": "Секунды без остановки.",
+            "minimum": 0
+          },
+          "duration_via_station_s": {
+            "type": "number",
+            "description": "Секунды через станцию.",
+            "minimum": 0
+          },
+          "detour_s": {
+            "type": "number",
+            "description": "Секунды."
+          },
+          "distance_via_station_m": {
+            "type": "number",
+            "description": "Метры через станцию.",
+            "minimum": 0
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Почему исключена.",
+            "minLength": 1
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "fuel_type_mismatch",
+                "below_reserve_at_arrival",
+                "detour_exceeds_limit",
+                "closed_at_arrival",
+                "behind_position"
+              ]
+            },
+            "minItems": 1
+          },
+          "display": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "distance": {
+                "type": "string"
+              },
+              "fuel_at_arrival": {
+                "type": "string"
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "station_id",
+          "reasons",
+          "offset_along_route_m",
+          "explanation"
+        ]
+      }
+    }
+  }
+}

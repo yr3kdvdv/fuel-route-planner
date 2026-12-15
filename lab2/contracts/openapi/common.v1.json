@@ -1,0 +1,724 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fuel Route Planner · общие компоненты",
+    "version": "1.0.0",
+    "description": "Общие схемы, ответы и схемы безопасности для шести сервисов.\n\n**Владелец.** Шлюз проверяет JWT пользователя (подпись, срок, aud). Сервис берёт владельца из `sub` проверенного токена. Поле `owner_id` в теле запрещено (400 `owner_id_forbidden`). Внутренние вызовы — сервисный токен; если действие от имени пользователя, добавляется `X-On-Behalf-Of: <sub>`, которому получатель доверяет только при валидном сервисном токене. Шлюз удаляет `X-On-Behalf-Of` из внешних запросов.\n\n**Внутренние пути.** Всё под `/internal/v1/*` — только сервисный токен, шлюз не публикует. Исключение — `POST /v1/range` у vehicle: внешний через шлюз (пользовательский токен) и внутренний для planner (сервисный токен, `X-On-Behalf-Of` обязателен при `vehicle_id`).\n\n**Allowlist `X-On-Behalf-Of`.** Заголовок принимается только от сервисных `sub` из конфигурации `ON_BEHALF_ALLOWED_CALLERS`: `svc:planner` → vehicle, `svc:trip` → planner. Остальные сервисные токены с этим заголовком получают 403 `on_behalf_not_allowed`. Реализация — B1."
+  },
+  "paths": {},
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Пользовательский токен компонента доступа. Владелец = sub."
+      },
+      "serviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Сервисный токен (sub = имя сервиса, aud = internal). Только во внутренней сети."
+      }
+    },
+    "parameters": {
+      "XRequestId": {
+        "name": "X-Request-ID",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "description": "Сквозной идентификатор. Если нет — создаёт шлюз."
+      },
+      "XOnBehalfOf": {
+        "name": "X-On-Behalf-Of",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "sub пользователя, от имени которого действует сервис. Доверяется только при сервисном токене из allowlist ON_BEHALF_ALLOWED_CALLERS (svc:trip → planner), иначе 403 on_behalf_not_allowed."
+      },
+      "XOnBehalfOfOptional": {
+        "name": "X-On-Behalf-Of",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "Обязателен для внутреннего вызова с vehicle_id. Принимается только от svc:planner (allowlist ON_BEHALF_ALLOWED_CALLERS), иначе 403 on_behalf_not_allowed. С пользовательским токеном игнорируется."
+      }
+    },
+    "headers": {
+      "XRequestId": {
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "description": "Тот же X-Request-ID."
+      }
+    },
+    "schemas": {
+      "Uuid": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "DateTime": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$",
+        "description": "ISO 8601 со смещением."
+      },
+      "Point": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Широта WGS 84, градусы.",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "lon": {
+            "type": "number",
+            "description": "Долгота WGS 84, градусы.",
+            "minimum": -180,
+            "maximum": 180
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ]
+      },
+      "LineString": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "LineString"
+          },
+          "coordinates": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 2,
+            "description": "[[lon, lat], …]"
+          }
+        },
+        "required": [
+          "type",
+          "coordinates"
+        ],
+        "description": "GeoJSON LineString."
+      },
+      "FuelType": {
+        "enum": [
+          "petrol",
+          "diesel",
+          "lpg",
+          "cng",
+          "electric"
+        ],
+        "description": "Тип топлива."
+      },
+      "FuelInput": {
+        "description": "Остаток топлива: ровно один способ ввода.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fuel_l": {
+                "type": "number",
+                "description": "Литры.",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "fuel_l"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fuel_pct": {
+                "type": "number",
+                "description": "Проценты бака 0–100.",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "fuel_pct"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "full_tank": {
+                "const": true
+              }
+            },
+            "required": [
+              "full_tank"
+            ]
+          }
+        ]
+      },
+      "StationId": {
+        "type": "string",
+        "description": "Идентификатор станции каталога.",
+        "pattern": "^st-[a-z0-9.-]+$"
+      },
+      "HoursStatus": {
+        "enum": [
+          "open",
+          "closed",
+          "unknown"
+        ],
+        "description": "График на момент прибытия в местном времени станции. unknown ≠ open."
+      },
+      "Problem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "URI-ссылка типа проблемы."
+          },
+          "title": {
+            "type": "string",
+            "description": "Краткий заголовок для человека."
+          },
+          "status": {
+            "type": "integer",
+            "description": "HTTP-код.",
+            "minimum": 400,
+            "maximum": 599
+          },
+          "detail": {
+            "type": "string",
+            "description": "Пояснение без stack trace, SQL, внутренних адресов и личных данных."
+          },
+          "instance": {
+            "type": "string",
+            "description": "Путь запроса."
+          },
+          "code": {
+            "enum": [
+              "bad_request",
+              "catalog_error",
+              "catalog_timeout",
+              "database_unavailable",
+              "forbidden_role",
+              "import_in_progress",
+              "import_not_found",
+              "invalid_state",
+              "model_not_found",
+              "no_route",
+              "not_ready",
+              "on_behalf_not_allowed",
+              "on_behalf_of_required",
+              "osrm_error",
+              "osrm_timeout",
+              "owner_id_forbidden",
+              "partial_dependency_failure",
+              "partial_dependency_timeout",
+              "plan_not_found",
+              "planner_error",
+              "planner_timeout",
+              "routing_error",
+              "routing_timeout",
+              "station_not_found",
+              "token_expired",
+              "token_invalid",
+              "token_missing",
+              "trip_not_found",
+              "unknown_field",
+              "validation_failed",
+              "vehicle_error",
+              "vehicle_not_found",
+              "vehicle_timeout",
+              "version_conflict"
+            ],
+            "description": "Машинный код причины."
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Тот же, что в X-Request-ID."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "description": "Путь поля."
+                },
+                "code": {
+                  "type": "string",
+                  "description": "Код ошибки поля."
+                }
+              },
+              "required": [
+                "field",
+                "code"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "request_id"
+        ],
+        "description": "application/problem+json (RFC 9457) с request_id."
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "ok"
+          },
+          "service": {
+            "enum": [
+              "import",
+              "catalog",
+              "routing",
+              "vehicle",
+              "planner",
+              "trip"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "service"
+        ],
+        "description": "Процесс жив; зависимости не проверяются."
+      },
+      "Ready": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "ready",
+              "not_ready"
+            ]
+          },
+          "service": {
+            "enum": [
+              "import",
+              "catalog",
+              "routing",
+              "vehicle",
+              "planner",
+              "trip"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "up",
+                "down"
+              ]
+            },
+            "description": "database, osrm (routing), broker (planner, trip; не обязателен для ready)."
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "checks"
+        ],
+        "description": "Готовность: обязательные зависимости (своя БД; для routing — OSRM)."
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Синтаксически неверный запрос: не JSON, неверный тип, неизвестное поле, `owner_id` в теле.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 400
+                    },
+                    "code": {
+                      "enum": [
+                        "bad_request",
+                        "unknown_field",
+                        "owner_id_forbidden",
+                        "on_behalf_of_required"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Нет токена, токен просрочен или подпись неверна. Ресурс не раскрывается.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 401
+                    },
+                    "code": {
+                      "enum": [
+                        "token_missing",
+                        "token_invalid",
+                        "token_expired"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Токен верный, но нет роли для операции (например, `POST /v1/imports` без `admin`) или сервису не разрешён `X-On-Behalf-Of` (`on_behalf_not_allowed`). Не используется для чужих ресурсов.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 403
+                    },
+                    "code": {
+                      "enum": [
+                        "forbidden_role",
+                        "on_behalf_not_allowed"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Ресурса нет **или он принадлежит другому пользователю** (скрывающий 404, тело одинаковое).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 404
+                    },
+                    "code": {
+                      "enum": [
+                        "trip_not_found",
+                        "plan_not_found",
+                        "vehicle_not_found",
+                        "model_not_found",
+                        "station_not_found",
+                        "import_not_found",
+                        "no_route"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Конфликт версии (`expected_route_version`) или операция недопустима в текущем статусе.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 409
+                    },
+                    "code": {
+                      "enum": [
+                        "version_conflict",
+                        "invalid_state",
+                        "import_in_progress"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "Семантически неверный ввод (например, топливо больше бака) или `no_route`.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 422
+                    },
+                    "code": {
+                      "enum": [
+                        "validation_failed",
+                        "no_route"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "BadGateway": {
+        "description": "Зависимость ответила ошибкой. Это «Не удалось рассчитать», а не «АЗС нет».",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 502
+                    },
+                    "code": {
+                      "enum": [
+                        "routing_error",
+                        "catalog_error",
+                        "vehicle_error",
+                        "planner_error",
+                        "osrm_error",
+                        "partial_dependency_failure"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "Своя БД недоступна или сервис не готов.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 503
+                    },
+                    "code": {
+                      "enum": [
+                        "database_unavailable",
+                        "not_ready"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GatewayTimeout": {
+        "description": "Зависимость не ответила вовремя. Это «Не удалось рассчитать», а не «АЗС нет».",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/XRequestId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": 504
+                    },
+                    "code": {
+                      "enum": [
+                        "routing_timeout",
+                        "catalog_timeout",
+                        "vehicle_timeout",
+                        "planner_timeout",
+                        "osrm_timeout",
+                        "partial_dependency_timeout"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Health": {
+        "description": "Жив.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Health"
+            }
+          }
+        }
+      },
+      "Ready": {
+        "description": "Готов.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Ready"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": "ready"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "NotReady": {
+        "description": "Не готов: обязательная зависимость недоступна.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Ready"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": "not_ready"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

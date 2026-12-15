@@ -1,0 +1,49 @@
+{
+  "example": "trips-get-replan-failed",
+  "description": "Учебный пример, сценарий B той же поездки. После P3 (route_version=2) planner не работал. Сторож trip в 10:38:01 (120 с после StopMissed) условным UPDATE перевёл версию 2 в replan_failed. На экране «Не удалось рассчитать маршрут»; доступен POST /v1/trips/{id}/replan. Правило пропуска продолжает следить за st-240.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/trips/3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb002"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2bb002"
+    },
+    "body": {
+      "trip_id": "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13",
+      "status": "replan_failed",
+      "route_version": 2,
+      "selected_station_id": null,
+      "missed_station_id": "st-200",
+      "watch_station_id": "st-240",
+      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c02",
+      "applied_event_id": null,
+      "last_position": {
+        "lat": 45.685,
+        "lon": 27.189,
+        "along_m": 201300,
+        "cross_track_m": 25,
+        "recorded_at": "2026-12-15T10:36:00+02:00"
+      },
+      "fuel_estimate_l": 10.909,
+      "pending": null,
+      "no_suitable_reason": null,
+      "candidates": [],
+      "last_error": {
+        "code": "replan_timeout",
+        "message": "Пересчёт не завершился за 120 с. Не удалось рассчитать маршрут."
+      },
+      "display": {
+        "status_text": "Не удалось рассчитать маршрут",
+        "fuel_estimate": "≈10.9 л (оценка)"
+      }
+    }
+  }
+}

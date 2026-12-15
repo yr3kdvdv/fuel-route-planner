@@ -1,0 +1,757 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fuel Route Planner · catalog",
+    "version": "1.0.0",
+    "description": "Хранение станций (PostGIS) и геопоиск. Отказ catalog_db → 503 на всех операциях и `/ready`=503."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8002",
+      "description": "Прямой адрес сервиса во внутренней сети (учебный порт). Все пути, включая /internal/*, /health, /ready."
+    },
+    {
+      "url": "http://localhost:8080",
+      "description": "Шлюз: только внешние пути /v1/* этого сервиса. /internal/*, /health и /ready через шлюз недоступны."
+    }
+  ],
+  "paths": {
+    "/v1/stations": {
+      "get": {
+        "operationId": "listStations",
+        "summary": "Станции в bbox или радиусе",
+        "description": "Ровно один режим: bbox или lat+lon+radius_m.",
+        "tags": [
+          "catalog"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "min_lon,min_lat,max_lon,max_lat, не больше 2°×2°.",
+              "pattern": "^-?\\d+(\\.\\d+)?(,-?\\d+(\\.\\d+)?){3}$"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          {
+            "name": "radius_m",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 50000
+            },
+            "description": "Метры."
+          },
+          {
+            "name": "fuel_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/FuelType"
+            }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Станции.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "stations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "station_id": {
+                            "$ref": "common.v1.json#/components/schemas/StationId"
+                          },
+                          "osm_type": {
+                            "enum": [
+                              "node",
+                              "way",
+                              "relation"
+                            ]
+                          },
+                          "osm_id": {
+                            "type": "integer",
+                            "description": "ID объекта OSM.",
+                            "minimum": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "Название."
+                          },
+                          "brand": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Сеть."
+                          },
+                          "location": {
+                            "$ref": "common.v1.json#/components/schemas/Point"
+                          },
+                          "fuel_types": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "common.v1.json#/components/schemas/FuelType"
+                            },
+                            "minItems": 1
+                          },
+                          "opening_hours": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Строка OSM opening_hours или null (график неизвестен)."
+                          },
+                          "timezone": {
+                            "type": "string",
+                            "description": "IANA-зона станции.",
+                            "minLength": 1
+                          },
+                          "distance_m": {
+                            "type": "number",
+                            "description": "Метры по прямой от точки запроса. Заполняется только при поиске по радиусу.",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "station_id",
+                          "osm_type",
+                          "osm_id",
+                          "name",
+                          "brand",
+                          "location",
+                          "fuel_types",
+                          "opening_hours",
+                          "timezone"
+                        ]
+                      }
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "stations",
+                    "truncated"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/stations/{station_id}": {
+      "get": {
+        "operationId": "getStation",
+        "summary": "Станция",
+        "tags": [
+          "catalog"
+        ],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          },
+          {
+            "name": "station_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "common.v1.json#/components/schemas/StationId"
+            },
+            "description": "Станция."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Станция.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "station_id": {
+                      "$ref": "common.v1.json#/components/schemas/StationId"
+                    },
+                    "osm_type": {
+                      "enum": [
+                        "node",
+                        "way",
+                        "relation"
+                      ]
+                    },
+                    "osm_id": {
+                      "type": "integer",
+                      "description": "ID объекта OSM.",
+                      "minimum": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Название."
+                    },
+                    "brand": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Сеть."
+                    },
+                    "location": {
+                      "$ref": "common.v1.json#/components/schemas/Point"
+                    },
+                    "fuel_types": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "common.v1.json#/components/schemas/FuelType"
+                      },
+                      "minItems": 1
+                    },
+                    "opening_hours": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Строка OSM opening_hours или null (график неизвестен)."
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "description": "IANA-зона станции.",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "station_id",
+                    "osm_type",
+                    "osm_id",
+                    "name",
+                    "brand",
+                    "location",
+                    "fuel_types",
+                    "opening_hours",
+                    "timezone"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "common.v1.json#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/internal/v1/stations/corridor": {
+      "post": {
+        "operationId": "corridor",
+        "summary": "Станции в коридоре маршрута",
+        "description": "Внутренний (planner). Без фильтра топлива, чтобы planner объяснил fuel_type_mismatch.",
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Кандидаты.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "stations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "station_id": {
+                            "$ref": "common.v1.json#/components/schemas/StationId"
+                          },
+                          "osm_type": {
+                            "enum": [
+                              "node",
+                              "way",
+                              "relation"
+                            ]
+                          },
+                          "osm_id": {
+                            "type": "integer",
+                            "description": "ID объекта OSM.",
+                            "minimum": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "Название."
+                          },
+                          "brand": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Сеть."
+                          },
+                          "location": {
+                            "$ref": "common.v1.json#/components/schemas/Point"
+                          },
+                          "fuel_types": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "common.v1.json#/components/schemas/FuelType"
+                            },
+                            "minItems": 1
+                          },
+                          "opening_hours": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Строка OSM opening_hours или null (график неизвестен)."
+                          },
+                          "timezone": {
+                            "type": "string",
+                            "description": "IANA-зона станции.",
+                            "minLength": 1
+                          },
+                          "offset_along_route_m": {
+                            "type": "number",
+                            "description": "Метры вдоль маршрута до проекции станции.",
+                            "minimum": 0
+                          },
+                          "distance_from_line_m": {
+                            "type": "number",
+                            "description": "Метры по прямой до линии маршрута. Не достижимость.",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "station_id",
+                          "osm_type",
+                          "osm_id",
+                          "name",
+                          "brand",
+                          "location",
+                          "fuel_types",
+                          "opening_hours",
+                          "timezone",
+                          "offset_along_route_m",
+                          "distance_from_line_m"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "stations"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "geometry": {
+                    "$ref": "common.v1.json#/components/schemas/LineString"
+                  },
+                  "buffer_m": {
+                    "type": "number",
+                    "description": "Метры.",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "fuel_type": {
+                    "oneOf": [
+                      {
+                        "$ref": "common.v1.json#/components/schemas/FuelType"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200
+                  }
+                },
+                "required": [
+                  "geometry",
+                  "buffer_m"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/stations/batch": {
+      "post": {
+        "operationId": "batchUpsert",
+        "summary": "Пачка изменений от import",
+        "description": "Внутренний (import). Идемпотентно по (osm_type, osm_id).",
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Счётчики.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "created": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "updated": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unchanged": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "deleted": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "created",
+                    "updated",
+                    "unchanged",
+                    "deleted"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "503": {
+            "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "import_id": {
+                    "$ref": "common.v1.json#/components/schemas/Uuid"
+                  },
+                  "upserts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "osm_type": {
+                          "enum": [
+                            "node",
+                            "way",
+                            "relation"
+                          ]
+                        },
+                        "osm_id": {
+                          "type": "integer",
+                          "description": "ID объекта OSM.",
+                          "minimum": 1
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "Название."
+                        },
+                        "brand": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Сеть."
+                        },
+                        "location": {
+                          "$ref": "common.v1.json#/components/schemas/Point"
+                        },
+                        "fuel_types": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "common.v1.json#/components/schemas/FuelType"
+                          },
+                          "minItems": 1
+                        },
+                        "opening_hours": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Строка OSM opening_hours или null (график неизвестен)."
+                        },
+                        "timezone": {
+                          "type": "string",
+                          "description": "IANA-зона станции.",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "osm_type",
+                        "osm_id",
+                        "name",
+                        "brand",
+                        "location",
+                        "fuel_types",
+                        "opening_hours",
+                        "timezone"
+                      ]
+                    }
+                  },
+                  "deletes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "osm_type": {
+                          "enum": [
+                            "node",
+                            "way",
+                            "relation"
+                          ]
+                        },
+                        "osm_id": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "osm_type",
+                        "osm_id"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "import_id",
+                  "upserts",
+                  "deletes"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "catalogHealth",
+        "summary": "Жив ли процесс",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Health"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "catalogReady",
+        "summary": "Готов ли сервис",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "description": "200, если обязательные зависимости доступны, иначе 503.",
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Ready"
+          },
+          "503": {
+            "description": "Не готов.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Ready"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": "not_ready"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/userBearer"
+      },
+      "serviceBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/serviceBearer"
+      }
+    },
+    "schemas": {}
+  }
+}

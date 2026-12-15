@@ -1,0 +1,331 @@
+{
+  "example": "plans-post-full-tank",
+  "description": "Учебный пример. Те же маршрут и станции, что в plans-post-25l. Полный бак 50 л: запас 642 857.14 м >= 400 000 м, доеду без заправки, АЗС по пути доступны для просмотра.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/plans",
+    "headers": {
+      "Authorization": "Bearer <access-token>",
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d01"
+    },
+    "body": {
+      "origin": {
+        "lat": 47.1585,
+        "lon": 27.6014
+      },
+      "destination": {
+        "lat": 44.4268,
+        "lon": 26.1025
+      },
+      "departure_at": "2026-12-15T08:00:00+02:00",
+      "vehicle": {
+        "fuel_type": "petrol",
+        "tank_l": 50,
+        "consumption_l_per_100km": 7
+      },
+      "fuel": {
+        "full_tank": true
+      },
+      "reserve_l": 5,
+      "max_detour_min": 10
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d01"
+    },
+    "body": {
+      "plan_id": "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c01",
+      "created_at": "2026-12-15T07:59:58+02:00",
+      "status": "reachable_without_stop",
+      "reason": null,
+      "completeness": "complete",
+      "unchecked_station_ids": [],
+      "timezone": "Europe/Bucharest",
+      "route": {
+        "distance_m": 400000,
+        "duration_s": 18000
+      },
+      "fuel": {
+        "fuel_l": 50,
+        "reserve_l": 5,
+        "range_m": 642857.1428571428,
+        "fuel_at_destination_l": 22,
+        "estimate": true
+      },
+      "display": {
+        "range": "≈643 км",
+        "summary": "Доедете без заправки. АЗС по пути показаны для просмотра."
+      },
+      "candidates": [
+        {
+          "rank": 1,
+          "station_id": "st-170",
+          "name": "Учебная АЗС 170",
+          "brand": "DemoFuel",
+          "location": {
+            "lat": 45.95,
+            "lon": 27.12
+          },
+          "fuel_types": [
+            "petrol",
+            "diesel"
+          ],
+          "offset_along_route_m": 169900,
+          "distance_from_line_m": 200,
+          "distance_to_station_m": 170000,
+          "duration_to_station_s": 7680,
+          "arrival_at": "2026-12-15T10:08:00+02:00",
+          "timezone": "Europe/Bucharest",
+          "opening_hours": "24/7",
+          "hours_status": "open",
+          "fuel_at_arrival_l": 38.1,
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18240,
+          "detour_s": 240,
+          "distance_via_station_m": 400900,
+          "after_refuel_reaches_destination": true,
+          "warnings": [],
+          "explanation": "Достижима, при прибытии 38.1 л (резерв 5 л), объезд 4 мин из 10.",
+          "display": {
+            "distance": "170.0 км",
+            "fuel_at_arrival": "≈38.1 л",
+            "detour": "+4 мин",
+            "arrival_local": "10:08",
+            "hours": "открыто"
+          }
+        },
+        {
+          "rank": 2,
+          "station_id": "st-200",
+          "name": "Учебная АЗС 200",
+          "brand": "DemoFuel",
+          "location": {
+            "lat": 45.696,
+            "lon": 27.183
+          },
+          "fuel_types": [
+            "petrol",
+            "diesel",
+            "lpg"
+          ],
+          "offset_along_route_m": 200000,
+          "distance_from_line_m": 120,
+          "distance_to_station_m": 200000,
+          "duration_to_station_s": 9000,
+          "arrival_at": "2026-12-15T10:30:00+02:00",
+          "timezone": "Europe/Bucharest",
+          "opening_hours": "Mo-Su 06:00-22:00",
+          "hours_status": "open",
+          "fuel_at_arrival_l": 36,
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18240,
+          "detour_s": 240,
+          "distance_via_station_m": 401000,
+          "after_refuel_reaches_destination": true,
+          "warnings": [],
+          "explanation": "Достижима, при прибытии 36 л (резерв 5 л), объезд 4 мин из 10.",
+          "display": {
+            "distance": "200.0 км",
+            "fuel_at_arrival": "≈36.0 л",
+            "detour": "+4 мин",
+            "arrival_local": "10:30",
+            "hours": "открыто"
+          }
+        },
+        {
+          "rank": 3,
+          "station_id": "st-2858",
+          "name": "Учебная АЗС 285.8",
+          "brand": "DemoFuel",
+          "location": {
+            "lat": 45.15,
+            "lon": 26.82
+          },
+          "fuel_types": [
+            "petrol",
+            "diesel"
+          ],
+          "offset_along_route_m": 285600,
+          "distance_from_line_m": 300,
+          "distance_to_station_m": 285800,
+          "duration_to_station_s": 12900,
+          "fuel_at_arrival_l": 29.994,
+          "arrival_at": "2026-12-15T11:35:00+02:00",
+          "opening_hours": "24/7",
+          "hours_status": "open",
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18300,
+          "detour_s": 300,
+          "distance_via_station_m": 401200,
+          "explanation": "Достижима, при прибытии 29.994 л (резерв 5 л), объезд 5 мин из 10.",
+          "warnings": [],
+          "display": {
+            "distance": "285.8 км",
+            "fuel_at_arrival": "≈30.0 л",
+            "detour": "+5 мин",
+            "arrival_local": "11:35",
+            "hours": "открыто"
+          },
+          "after_refuel_reaches_destination": true,
+          "timezone": "Europe/Bucharest"
+        },
+        {
+          "rank": 4,
+          "station_id": "st-240",
+          "name": "Учебная АЗС 240",
+          "brand": null,
+          "location": {
+            "lat": 45.4,
+            "lon": 27.0
+          },
+          "fuel_types": [
+            "petrol"
+          ],
+          "offset_along_route_m": 239800,
+          "distance_from_line_m": 500,
+          "distance_to_station_m": 240000,
+          "duration_to_station_s": 10800,
+          "arrival_at": "2026-12-15T11:00:00+02:00",
+          "timezone": "Europe/Bucharest",
+          "opening_hours": null,
+          "hours_status": "unknown",
+          "fuel_at_arrival_l": 33.2,
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18360,
+          "detour_s": 360,
+          "distance_via_station_m": 401500,
+          "after_refuel_reaches_destination": true,
+          "warnings": [
+            "hours_unknown"
+          ],
+          "explanation": "Достижима, при прибытии 33.2 л (резерв 5 л), объезд 6 мин из 10, график неизвестен.",
+          "display": {
+            "distance": "240.0 км",
+            "fuel_at_arrival": "≈33.2 л",
+            "detour": "+6 мин",
+            "arrival_local": "11:00",
+            "hours": "график неизвестен"
+          }
+        },
+        {
+          "rank": 5,
+          "station_id": "st-260",
+          "name": "Учебная АЗС 260",
+          "brand": "DemoFuel",
+          "location": {
+            "lat": 45.25,
+            "lon": 26.9
+          },
+          "fuel_types": [
+            "petrol",
+            "diesel"
+          ],
+          "offset_along_route_m": 259900,
+          "distance_from_line_m": 350,
+          "distance_to_station_m": 260000,
+          "duration_to_station_s": 11700,
+          "arrival_at": "2026-12-15T11:15:00+02:00",
+          "timezone": "Europe/Bucharest",
+          "opening_hours": "Mo-Su 06:00-22:00",
+          "hours_status": "open",
+          "fuel_at_arrival_l": 31.8,
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18420,
+          "detour_s": 420,
+          "distance_via_station_m": 401700,
+          "after_refuel_reaches_destination": true,
+          "warnings": [],
+          "explanation": "Достижима, при прибытии 31.8 л (резерв 5 л), объезд 7 мин из 10.",
+          "display": {
+            "distance": "260.0 км",
+            "fuel_at_arrival": "≈31.8 л",
+            "detour": "+7 мин",
+            "arrival_local": "11:15",
+            "hours": "открыто"
+          }
+        }
+      ],
+      "excluded": [
+        {
+          "station_id": "st-100",
+          "reasons": [
+            "fuel_type_mismatch"
+          ],
+          "name": "Учебная АЗС 100",
+          "brand": "DemoDiesel",
+          "location": {
+            "lat": 46.52,
+            "lon": 26.93
+          },
+          "fuel_types": [
+            "diesel"
+          ],
+          "offset_along_route_m": 100000,
+          "distance_from_line_m": 400,
+          "explanation": "Только дизель, а у автомобиля бензин."
+        },
+        {
+          "station_id": "st-120",
+          "reasons": [
+            "detour_exceeds_limit"
+          ],
+          "name": "Учебная АЗС 120",
+          "brand": "DemoFuel",
+          "location": {
+            "lat": 46.35,
+            "lon": 27.05
+          },
+          "fuel_types": [
+            "petrol",
+            "diesel"
+          ],
+          "offset_along_route_m": 119600,
+          "distance_from_line_m": 150,
+          "distance_to_station_m": 120000,
+          "duration_to_station_s": 5400,
+          "fuel_at_arrival_l": 41.6,
+          "arrival_at": "2026-12-15T09:30:00+02:00",
+          "opening_hours": "24/7",
+          "hours_status": "open",
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18780,
+          "detour_s": 780,
+          "distance_via_station_m": 404500,
+          "explanation": "По прямой 150 м от трассы, но заезд по дорогам добавляет 13 мин при лимите 10."
+        },
+        {
+          "station_id": "st-150",
+          "reasons": [
+            "closed_at_arrival"
+          ],
+          "name": "Учебная АЗС 150",
+          "brand": "DemoFuel",
+          "location": {
+            "lat": 46.1,
+            "lon": 27.17
+          },
+          "fuel_types": [
+            "petrol"
+          ],
+          "offset_along_route_m": 149900,
+          "distance_from_line_m": 600,
+          "distance_to_station_m": 150000,
+          "duration_to_station_s": 6900,
+          "fuel_at_arrival_l": 39.5,
+          "arrival_at": "2026-12-15T09:55:00+02:00",
+          "opening_hours": "Mo-Su 10:00-20:00",
+          "hours_status": "closed",
+          "base_duration_s": 18000,
+          "duration_via_station_s": 18300,
+          "detour_s": 300,
+          "distance_via_station_m": 401200,
+          "explanation": "Прибытие в 09:55 по местному времени, станция открывается в 10:00."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,439 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fuel Route Planner · routing",
+    "version": "1.0.0",
+    "description": "Адаптер OSRM, своей БД нет. OSRM недоступен → 502 osrm_error, медленный → 504 osrm_timeout; `/ready`=503 при недоступном OSRM."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8003",
+      "description": "Прямой адрес сервиса во внутренней сети (учебный порт). Все пути, включая /internal/*, /health, /ready."
+    }
+  ],
+  "paths": {
+    "/internal/v1/routes": {
+      "post": {
+        "operationId": "route",
+        "summary": "Базовый маршрут",
+        "description": "Внутренний (planner). OSRM таймаут 2.5 с.",
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Маршрут.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "distance_m": {
+                      "type": "number",
+                      "description": "Метры.",
+                      "minimum": 0
+                    },
+                    "duration_s": {
+                      "type": "number",
+                      "description": "Секунды.",
+                      "minimum": 0
+                    },
+                    "geometry": {
+                      "$ref": "common.v1.json#/components/schemas/LineString"
+                    }
+                  },
+                  "required": [
+                    "distance_m",
+                    "duration_s",
+                    "geometry"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "Маршрута нет (точка вне графа или нет связи). planner превращает это в 422 no_route.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": 404
+                        },
+                        "code": {
+                          "const": "no_route"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "502": {
+            "$ref": "common.v1.json#/components/responses/BadGateway"
+          },
+          "504": {
+            "$ref": "common.v1.json#/components/responses/GatewayTimeout"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "origin": {
+                    "$ref": "common.v1.json#/components/schemas/Point"
+                  },
+                  "destination": {
+                    "$ref": "common.v1.json#/components/schemas/Point"
+                  }
+                },
+                "required": [
+                  "origin",
+                  "destination"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/detours": {
+      "post": {
+        "operationId": "detours",
+        "summary": "Объезды до станций",
+        "description": "Внутренний (planner). До 25 станций, OSRM-вызовы параллельно, весь вызов < 3 с.",
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "common.v1.json#/components/parameters/XRequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Объезды.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "base": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "distance_m": {
+                          "type": "number",
+                          "description": "Метры.",
+                          "minimum": 0
+                        },
+                        "duration_s": {
+                          "type": "number",
+                          "description": "Секунды.",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "distance_m",
+                        "duration_s"
+                      ]
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "station_id": {
+                            "$ref": "common.v1.json#/components/schemas/StationId"
+                          },
+                          "status": {
+                            "enum": [
+                              "ok",
+                              "no_route",
+                              "error",
+                              "timeout"
+                            ]
+                          },
+                          "distance_to_station_m": {
+                            "type": "number",
+                            "description": "Метры по дороге до станции.",
+                            "minimum": 0
+                          },
+                          "duration_to_station_s": {
+                            "type": "number",
+                            "description": "Секунды до станции.",
+                            "minimum": 0
+                          },
+                          "distance_via_station_m": {
+                            "type": "number",
+                            "description": "Метры всего пути через станцию.",
+                            "minimum": 0
+                          },
+                          "duration_via_station_s": {
+                            "type": "number",
+                            "description": "Секунды всего пути через станцию.",
+                            "minimum": 0
+                          },
+                          "detour_s": {
+                            "type": "number",
+                            "description": "duration_via_station_s − base.duration_s, секунды."
+                          }
+                        },
+                        "required": [
+                          "station_id",
+                          "status"
+                        ],
+                        "if": {
+                          "properties": {
+                            "status": {
+                              "const": "ok"
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "distance_to_station_m",
+                            "duration_to_station_s",
+                            "distance_via_station_m",
+                            "duration_via_station_s",
+                            "detour_s"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "base",
+                    "results"
+                  ]
+                },
+                "examples": {
+                  "detours-post-180-193": {
+                    "summary": "detours-post-180-193",
+                    "description": "Учебный пример объезда. Два маршрута от одной точки до одного финиша: без остановки 10 800 с (180 мин), через st-detour-demo 11 580 с (193 мин). Объезд 780 с = 13 мин. Planner: при max_detour_min=10 (600 с) станция исключена, при 13 (780 с) остаётся (сравнение <=). Внутренний вызов planner -> routing.",
+                    "value": {
+                      "base": {
+                        "distance_m": 200000,
+                        "duration_s": 10800
+                      },
+                      "results": [
+                        {
+                          "station_id": "st-detour-demo",
+                          "status": "ok",
+                          "distance_to_station_m": 130000,
+                          "duration_to_station_s": 6120,
+                          "distance_via_station_m": 206500,
+                          "duration_via_station_s": 11580,
+                          "detour_s": 780
+                        }
+                      ]
+                    },
+                    "x-source-file": "../examples/detours-post-180-193.json#/response/body"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "common.v1.json#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
+          "502": {
+            "$ref": "common.v1.json#/components/responses/BadGateway"
+          },
+          "504": {
+            "$ref": "common.v1.json#/components/responses/GatewayTimeout"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "origin": {
+                    "$ref": "common.v1.json#/components/schemas/Point"
+                  },
+                  "destination": {
+                    "$ref": "common.v1.json#/components/schemas/Point"
+                  },
+                  "stations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "station_id": {
+                          "$ref": "common.v1.json#/components/schemas/StationId"
+                        },
+                        "location": {
+                          "$ref": "common.v1.json#/components/schemas/Point"
+                        }
+                      },
+                      "required": [
+                        "station_id",
+                        "location"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 25
+                  }
+                },
+                "required": [
+                  "origin",
+                  "destination",
+                  "stations"
+                ]
+              },
+              "examples": {
+                "detours-post-180-193": {
+                  "summary": "detours-post-180-193",
+                  "description": "Учебный пример объезда. Два маршрута от одной точки до одного финиша: без остановки 10 800 с (180 мин), через st-detour-demo 11 580 с (193 мин). Объезд 780 с = 13 мин. Planner: при max_detour_min=10 (600 с) станция исключена, при 13 (780 с) остаётся (сравнение <=). Внутренний вызов planner -> routing.",
+                  "value": {
+                    "origin": {
+                      "lat": 47.1585,
+                      "lon": 27.6014
+                    },
+                    "destination": {
+                      "lat": 45.696,
+                      "lon": 27.183
+                    },
+                    "stations": [
+                      {
+                        "station_id": "st-detour-demo",
+                        "location": {
+                          "lat": 46.57,
+                          "lon": 26.91
+                        }
+                      }
+                    ]
+                  },
+                  "x-source-file": "../examples/detours-post-180-193.json#/request/body"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "routingHealth",
+        "summary": "Жив ли процесс",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Health"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "routingReady",
+        "summary": "Готов ли сервис",
+        "tags": [
+          "health"
+        ],
+        "security": [],
+        "description": "200, если обязательные зависимости доступны, иначе 503.",
+        "responses": {
+          "200": {
+            "$ref": "common.v1.json#/components/responses/Ready"
+          },
+          "503": {
+            "description": "Не готов.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "common.v1.json#/components/schemas/Ready"
+                    },
+                    {
+                      "properties": {
+                        "status": {
+                          "const": "not_ready"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/userBearer"
+      },
+      "serviceBearer": {
+        "$ref": "common.v1.json#/components/securitySchemes/serviceBearer"
+      }
+    },
+    "schemas": {}
+  }
+}
