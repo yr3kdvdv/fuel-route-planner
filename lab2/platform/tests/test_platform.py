@@ -421,3 +421,18 @@ def test_published_number_schema_matches_contract_shape():
 def test_ready_documents_503():
     responses = make_client().app.openapi()["paths"]["/ready"]["get"]["responses"]
     assert sorted(responses) == ["200", "503"]
+
+
+# --- pool reconnection after an outage (B2 smoke F6) --------------------------------------
+def test_pool_reconnect_retry_is_bounded_to_about_one_second():
+    import frp_platform.db  # noqa: F401 - importing the module applies the policy
+    from psycopg_pool.base import AttemptWithBackoff
+
+    attempt = AttemptWithBackoff(timeout=300)
+    delays = []
+    now = 1000.0
+    for _ in range(10):  # ten failed reconnects in a row: 1, 2, 4 ... 512 s without the fix
+        attempt.update_delay(now)
+        delays.append(attempt.delay)
+        now += attempt.delay
+    assert max(delays) <= 1.0 * (1 + AttemptWithBackoff.DELAY_JITTER), delays

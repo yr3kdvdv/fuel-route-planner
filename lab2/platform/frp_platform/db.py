@@ -28,10 +28,19 @@ from typing import Callable, TypeVar
 
 import psycopg
 from psycopg_pool import ConnectionPool, PoolTimeout
+from psycopg_pool.base import AttemptWithBackoff
 
 from .errors import ProblemError
 
 log = logging.getLogger("frp.db")
+
+# psycopg_pool retries a failed reconnection with an uncapped exponential backoff: 1, 2,
+# 4, 8 ... s, up to reconnect_timeout (300 s). Requests during an outage keep the pool in
+# that chain, so after the DB is back the pool may stay empty for seconds or minutes while
+# /ready (a fresh connection) already says "up" (B2 smoke F6: 503 for 3.7 s after a 10 s
+# outage). A constant ~1 s retry bounds the gap; one connect attempt per second against a
+# DB that is down costs nothing. Pinned psycopg-pool; tests/test_platform.py guards it.
+AttemptWithBackoff.DELAY_BACKOFF = 1.0
 T = TypeVar("T")
 
 
