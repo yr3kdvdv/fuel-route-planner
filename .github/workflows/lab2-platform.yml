@@ -1,0 +1,34 @@
+name: Lab2 platform (B1)
+# Same commands as on the Mac: make doctor / unit / up / smoke / clean.
+# Differences from the local run: GitHub runner is linux/amd64 (the Mac is arm64), images are
+# pulled cold, Docker has the runner's limits, secrets are generated per run by `make env`.
+on:
+  push:
+    paths: ["lab2/**", "Makefile", ".github/workflows/lab2-platform.yml"]
+  pull_request:
+    paths: ["lab2/**", "Makefile", ".github/workflows/lab2-platform.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: doctor
+        run: make doctor
+      - name: unit tests (inside the service image, no network)
+        run: make unit
+      - name: up from a clean state
+        run: make env && make up
+      - name: smoke (gateway, access, isolation, DB and auth outage)
+        run: make smoke
+      - name: service logs on failure (no secrets are logged)
+        if: failure()
+        run: make logs
+      - name: clean
+        if: always()
+        run: make clean

@@ -30,6 +30,6 @@
 
 ## Проверяемый отказ
 
-1. `planner_svc` подключается к `trip_db` → `FATAL: permission denied for database "trip_db"` (B1).
+1. `planner_svc` подключается к `trip_db` → `FATAL: permission denied for database "trip_db"` (B1). **Проверено в B1** (`make smoke`, B1–B3): `vehicle_svc` → `trip_db` и `trip_svc` → `vehicle_db` отклонены с `permission denied for database`, у каждой из пяти ролей CONNECT только к своей БД. Остановка БД для vehicle: `/ready` 503 через 0.3 с, после старта 200 без перезапуска сервиса. Пауза БД (`compose pause`): `/ready` 503 за 2.3 с, запросы 503 за 3 с, брошенная запись откатывается.
 2. Остановка БД: `/ready` пяти сервисов → 503, routing → 200, после старта восстановление без перезапуска сервисов (B7).
 3. После перезапуска контейнера БД профиль, каталог и поездка на месте.

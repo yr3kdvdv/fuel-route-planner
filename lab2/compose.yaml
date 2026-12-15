@@ -1,0 +1,141 @@
+# Fuel Route Planner · local platform (B1, Issue #2).
+# Run from the repository root through the Makefile: make doctor / up / smoke / down.
+# Only the gateway is published on the host (127.0.0.1:8080). Everything else lives in
+# the internal network; RabbitMQ UI is bound to 127.0.0.1 for local debugging only.
+name: frp
+
+x-svc-env: &svc-env
+  JWKS_URL: http://auth:8000/.well-known/jwks.json
+  JWT_ISSUER: frp-auth
+  JWT_USER_AUDIENCE: frp-api
+  JWT_INTERNAL_AUDIENCE: frp-internal
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DB_POOL_MAX: "5"
+  DB_TIMEOUT_S: "2"
+  DB_QUERY_TIMEOUT_S: "3"
+  JWKS_REFRESH_COOLDOWN_S: "5"
+
+services:
+  postgres:
+    build: ./infra/postgres
+    image: frp/postgres:17.12-postgis3.7
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-frp_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+      POSTGRES_DB: postgres
+      IMPORT_DB_PASSWORD: ${IMPORT_DB_PASSWORD:?run make env}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?run make env}
+      VEHICLE_DB_PASSWORD: ${VEHICLE_DB_PASSWORD:?run make env}
+      PLANNER_DB_PASSWORD: ${PLANNER_DB_PASSWORD:?run make env}
+      TRIP_DB_PASSWORD: ${TRIP_DB_PASSWORD:?run make env}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 1.0
+    mem_limit: 512m
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    hostname: frp-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-frp}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run make env}
+      RABBITMQ_DEFAULT_VHOST: frp
+    ports:
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 2s
+    cpus: 1.0
+    mem_limit: 512m
+
+  auth:
+    build: { context: ., dockerfile: auth/Dockerfile }
+    image: frp/auth:dev
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: auth
+      AUTH_TEST_USERS: ${AUTH_TEST_USERS:?run make env}
+      AUTH_SERVICE_CLIENTS: ${AUTH_SERVICE_CLIENTS:?run make env}
+      AUTH_ADMIN_USERS: ${AUTH_ADMIN_USERS:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8000/ready',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.5
+    mem_limit: 256m
+
+  vehicle-migrate:
+    image: frp/vehicle:dev
+    build: { context: ., dockerfile: services/vehicle/Dockerfile }
+    command: ["python", "-m", "frp_platform.migrate", "migrations"]
+    environment:
+      SERVICE_NAME: vehicle
+      DATABASE_URL: postgresql://vehicle_svc:${VEHICLE_DB_PASSWORD}@postgres:5432/vehicle_db
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    cpus: 0.5
+    mem_limit: 256m
+
+  vehicle:
+    image: frp/vehicle:dev
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: vehicle
+      PORT: "8004"
+      DATABASE_URL: postgresql://vehicle_svc:${VEHICLE_DB_PASSWORD}@postgres:5432/vehicle_db
+      ON_BEHALF_ALLOWED_CALLERS: svc:planner
+    depends_on:
+      vehicle-migrate: { condition: service_completed_successfully }
+      auth: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8004/health',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.5
+    mem_limit: 256m
+
+  gateway:
+    image: nginx:1.28-alpine
+    environment:
+      NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      auth: { condition: service_healthy }
+      vehicle: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.25
+    mem_limit: 64m
+
+volumes:
+  pgdata:
+  rabbitdata:

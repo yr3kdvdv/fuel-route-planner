@@ -1,0 +1,423 @@
+"""Unit tests of the service template. No network, no database (make unit)."""
+import json
+import logging
+import time
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import Depends
+from fastapi.testclient import TestClient
+
+from frp_platform.app import _valid_request_id, create_app
+from frp_platform.auth import (Principal, TokenVerifier, resolve_owner, user_or_service_principal,
+                               user_principal)
+from frp_platform.config import ConfigError, Settings
+from frp_platform.errors import ProblemError, classify_validation
+from frp_platform.logs import JsonFormatter
+
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+SETTINGS = Settings(service_name="vehicle", port=0, jwks_url="unused", jwt_issuer="frp-auth",
+                    on_behalf_allowed_callers=frozenset({"svc:planner"}))
+
+
+class FakeJwks:
+    def get_signing_key_from_jwt(self, token):
+        return type("K", (), {"key": KEY.public_key()})()
+
+
+def token(sub, aud="frp-api", key=KEY, exp_in=60, iss="frp-auth"):
+    now = int(time.time())
+    return jwt.encode({"sub": sub, "aud": aud, "iss": iss, "iat": now, "exp": now + exp_in},
+                      key, algorithm="RS256")
+
+
+class FakeDb:
+    def __init__(self, up):
+        self.up = up
+
+    def open(self):
+        pass
+
+    def close(self):
+        pass
+
+    def ping(self):
+        return self.up
+
+
+def make_client(db_up=True):
+    app = create_app(SETTINGS, title="t", database=FakeDb(db_up),
+                     verifier=TokenVerifier(SETTINGS, jwk_client=FakeJwks()),
+                     not_found_code="vehicle_not_found")
+
+    @app.get("/v1/me")
+    def me(who: Principal = Depends(user_principal)):
+        return {"sub": who.sub}
+
+    @app.post("/v1/range")
+    def rng(auth=Depends(user_or_service_principal)):
+        principal, owner = auth
+        return {"kind": principal.kind, "owner": owner}
+
+    @app.get("/v1/boom")
+    def boom():
+        raise RuntimeError("secret detail postgres://user:pw@db")
+
+    return TestClient(app, raise_server_exceptions=False)
+
+
+# --- owner rule (contracts/README.md, section 5) ----------------------------------------
+ALLOWED = frozenset({"svc:planner"})
+
+
+def test_user_token_ignores_on_behalf_of():
+    assert resolve_owner("user", "user-b", "user-a", ALLOWED) == "user-b"
+
+
+def test_allowlisted_service_acts_for_user():
+    assert resolve_owner("service", "svc:planner", "user-a", ALLOWED) == "user-a"
+
+
+def test_service_not_in_allowlist_gets_403():
+    with pytest.raises(ProblemError) as err:
+        resolve_owner("service", "svc:trip", "user-a", ALLOWED)
+    assert (err.value.status, err.value.code) == (403, "on_behalf_not_allowed")
+
+
+def test_service_without_header_acts_for_itself():
+    assert resolve_owner("service", "svc:trip", None, ALLOWED) is None
+
+
+# --- HTTP behaviour of the template --------------------------------------------------------
+def test_health_and_ready():
+    assert make_client().get("/health").json() == {"status": "ok", "service": "vehicle"}
+    r = make_client(db_up=True).get("/ready")
+    assert (r.status_code, r.json()["checks"]) == (200, {"database": "up"})
+    r = make_client(db_up=False).get("/ready")
+    assert r.status_code == 503
+    assert r.json() == {"status": "not_ready", "service": "vehicle",
+                        "checks": {"database": "down"}}
+
+
+@pytest.mark.parametrize("headers,code", [
+    ({}, "token_missing"),
+    ({"Authorization": "Basic abc"}, "token_invalid"),
+    ({"Authorization": "Bearer not.a.jwt"}, "token_invalid"),
+    ({"Authorization": "Bearer " + token("u", key=OTHER_KEY)}, "token_invalid"),
+    ({"Authorization": "Bearer " + token("u", iss="evil")}, "token_invalid"),
+    ({"Authorization": "Bearer " + token("svc:planner", aud="frp-internal")}, "token_invalid"),
+    ({"Authorization": "Bearer " + token("u", exp_in=-120)}, "token_expired"),
+])
+def test_user_endpoint_rejects(headers, code):
+    r = make_client().get("/v1/me", headers=headers)
+    assert r.status_code == 401
+    assert r.headers["content-type"] == "application/problem+json"
+    assert r.headers["www-authenticate"] == "Bearer"
+    assert r.json()["code"] == code
+
+
+def test_user_endpoint_owner_from_token_only():
+    r = make_client().get("/v1/me", headers={"Authorization": "Bearer " + token("user-b"),
+                                             "X-On-Behalf-Of": "user-a"})
+    assert (r.status_code, r.json()) == (200, {"sub": "user-b"})
+
+
+def test_range_service_token_with_allowlist():
+    c = make_client()
+    planner = {"Authorization": "Bearer " + token("svc:planner", aud="frp-internal")}
+    r = c.post("/v1/range", headers={**planner, "X-On-Behalf-Of": "user-a"})
+    assert r.json() == {"kind": "service", "owner": "user-a"}
+    trip = {"Authorization": "Bearer " + token("svc:trip", aud="frp-internal"),
+            "X-On-Behalf-Of": "user-a"}
+    r = c.post("/v1/range", headers=trip)
+    assert (r.status_code, r.json()["code"]) == (403, "on_behalf_not_allowed")
+    r = c.post("/v1/range", headers={"Authorization": "Bearer " + token("user-b"),
+                                     "X-On-Behalf-Of": "user-a"})
+    assert r.json() == {"kind": "user", "owner": "user-b"}
+
+
+def test_request_id_kept_or_generated():
+    c = make_client()
+    rid = "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+    assert c.get("/health", headers={"X-Request-ID": rid}).headers["x-request-id"] == rid
+    generated = c.get("/health", headers={"X-Request-ID": "x; drop"}).headers["x-request-id"]
+    assert generated != "x; drop" and _valid_request_id(generated)
+    assert not _valid_request_id("0C6E5D2A-4B7F-4E1A-9C3D-2F8B6A1E7D05")
+
+
+def test_unhandled_error_hides_details():
+    r = make_client().get("/v1/boom")
+    assert r.status_code == 500
+    body = r.json()
+    assert body["code"] == "internal_error" and "postgres" not in json.dumps(body)
+    assert "Traceback" not in json.dumps(body)
+
+
+def test_unknown_path_is_problem_404():
+    r = make_client().get("/v1/nothing")
+    assert (r.status_code, r.json()["code"]) == (404, "vehicle_not_found")
+
+
+# --- validation classification ----------------------------------------------------------
+def test_validation_classes():
+    assert classify_validation([{"type": "extra_forbidden", "loc": ("body", "owner_id")}])[:2] \
+        == (400, "owner_id_forbidden")
+    assert classify_validation([{"type": "extra_forbidden", "loc": ("body", "x")}])[:2] \
+        == (400, "unknown_field")
+    assert classify_validation([{"type": "json_invalid", "loc": ("body", 0)}])[:2] \
+        == (400, "bad_request")
+    assert classify_validation([{"type": "decimal_parsing", "loc": ("body", "tank_l")}])[:2] \
+        == (400, "bad_request")
+    assert classify_validation([{"type": "greater_than", "loc": ("body", "tank_l")}]) \
+        == (422, "validation_failed", [{"field": "tank_l", "code": "greater_than"}])
+
+
+# --- logs ------------------------------------------------------------------------------------
+def test_log_line_has_required_fields_and_drops_unknown_extras():
+    record = logging.LogRecord("x", logging.INFO, __file__, 1, "request", None, None)
+    record.status = 200
+    record.authorization = "Bearer secret-token"  # not in the allowlist of extras
+    line = json.loads(JsonFormatter().format(record))
+    assert {"timestamp", "service", "level", "request_id", "message"} <= line.keys()
+    assert line["status"] == 200 and "secret-token" not in json.dumps(line)
+
+
+def test_config_requires_variables(monkeypatch):
+    for name in ("SERVICE_NAME", "JWKS_URL", "JWT_ISSUER", "DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ConfigError, match="SERVICE_NAME"):
+        Settings.from_env(needs_database=True)
+
+
+# --- regressions from the Codex review of 53e3288 ---------------------------------------
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+from frp_platform import db as dbmod
+from frp_platform.errors import problem_responses
+from frp_platform.types import json_number
+from pydantic import BaseModel, Field, ValidationError
+from typing import Annotated
+
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+
+class _FakePool:
+    """Mimics psycopg_pool: commit on normal exit, rollback on exception."""
+
+    def __init__(self):
+        self.log = []
+
+    @contextmanager
+    def connection(self, timeout=None):
+        try:
+            yield _FakeConn(self.log)
+        except BaseException:
+            self.log.append("rollback")
+            raise
+        else:
+            self.log.append("commit")
+
+
+def _db(query_timeout=0.3, timeout=0.3):
+    d = dbmod.Database("postgresql://unused/x", max_size=2, timeout_s=timeout,
+                       query_timeout_s=query_timeout)
+    d.pool = _FakePool()
+    return d
+
+
+def test_run_returns_503_at_deadline_and_abandoned_write_rolls_back():
+    d = _db()
+    wake = threading.Event()
+    started = time.monotonic()
+    with pytest.raises(ProblemError) as err:
+        d.run(lambda conn: wake.wait(5) and "inserted")
+    elapsed = time.monotonic() - started
+    assert (err.value.status, err.value.code) == (503, "database_unavailable")
+    assert elapsed < 1.0, elapsed  # bounded, not "until the DB wakes up"
+    wake.set()  # the frozen server answers later ...
+    for _ in range(50):
+        if d.pool.log:
+            break
+        time.sleep(0.02)
+    assert d.pool.log == ["rollback"]  # ... but the client saw 503, so nothing is committed
+
+
+def test_run_commits_in_time():
+    d = _db()
+    assert d.run(lambda conn: "row") == "row"
+    assert d.pool.log == ["commit"]
+
+
+def test_ping_is_bounded_and_shares_a_stuck_probe(monkeypatch):
+    # Changed after the Codex review of bdbfd11: a busy probe is no longer an instant
+    # False (that made a healthy DB look "down" to the second of two callers). A caller
+    # joins the probe in flight and waits at most timeout_s; no new probe while it is young.
+    release = threading.Event()
+    calls = []
+
+    def frozen_connect(*args, **kwargs):
+        calls.append(1)
+        release.wait(5)
+        raise OSError("server woke up too late")
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", frozen_connect)
+    d = _db(timeout=0.3)
+    started = time.monotonic()
+    assert d.ping() is False
+    assert time.monotonic() - started < 1.0
+    d._inflight_started = time.monotonic()  # pretend the stuck probe has just started
+    started = time.monotonic()
+    assert d.ping() is False                # joins it: bounded wait, still False
+    assert time.monotonic() - started < 1.0
+    assert len(calls) == 1                  # no second probe while the first is young
+    release.set()
+
+
+class _Body(BaseModel):
+    tank_l: json_number(gt=0, le=500)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ('{"tank_l": 50}', "ok"), ('{"tank_l": 50.5}', "ok"),
+    ('{"tank_l": "50"}', "decimal_type"), ('{"tank_l": "7.0"}', "decimal_type"),
+    ('{"tank_l": true}', "decimal_type"), ('{"tank_l": 0}', "greater_than"),
+])
+def test_json_number_rejects_strings_and_bools(raw, expected):
+    try:
+        _Body.model_validate_json(raw)
+        got = "ok"
+    except ValidationError as exc:
+        got = exc.errors()[0]["type"]
+    assert got == expected
+    assert _Body.model_validate({"tank_l": 50}).tank_l == 50
+    with pytest.raises(ValidationError):
+        _Body.model_validate({"tank_l": "50"})  # FastAPI validates parsed JSON like this
+
+
+def test_openapi_has_security_and_problem_errors_only():
+    app = make_client().app
+
+    @app.get("/v1/doc/{item_id}", responses=problem_responses(401, 404, 503))
+    def doc(item_id: str, who: Principal = Depends(user_principal)):
+        return {}
+
+    app.openapi_schema = None
+    op = app.openapi()["paths"]["/v1/doc/{item_id}"]["get"]
+    assert op["security"] == [{"userBearer": []}]
+    assert sorted(op["responses"]) == ["200", "401", "404", "503"]  # no automatic 422
+    assert all("application/problem+json" in op["responses"][c]["content"]
+               for c in ("401", "404", "503"))
+    assert "HTTPValidationError" not in str(app.openapi())
+
+
+def test_every_platform_code_is_in_the_contract():
+    contract = Path("/contracts/openapi/common.v1.json")
+    if not contract.exists():
+        pytest.skip("contracts are mounted by make unit")
+    enum = set(json.loads(contract.read_text())["components"]["schemas"]["Problem"]
+               ["properties"]["code"]["enum"])
+    used = {"internal_error", "route_not_found", "token_missing", "token_invalid",
+            "token_expired", "database_unavailable", "not_ready", "bad_request",
+            "unknown_field", "owner_id_forbidden", "validation_failed", "on_behalf_not_allowed",
+            "vehicle_not_found"}
+    assert used - enum == set()
+
+
+# --- regressions from the Codex review of bdbfd11 ---------------------------------------
+def _concurrent_pings(d, n=2):
+    barrier = threading.Barrier(n)
+    results = [None] * n
+
+    def one(i):
+        barrier.wait()
+        started = time.monotonic()
+        results[i] = (d.ping(), time.monotonic() - started)
+
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    return results
+
+
+class _Conn:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql):
+        return None
+
+
+def test_concurrent_ready_on_healthy_db_all_true(monkeypatch):
+    calls = []
+
+    def slow_ok(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.1)  # a real connect takes a few ms; widen the overlap window
+        return _Conn()
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", slow_ok)
+    d = _db(timeout=1.0)
+    for _ in range(5):
+        assert [ok for ok, _ in _concurrent_pings(d)] == [True, True]
+    assert len(calls) <= 10  # shared: usually one probe per pair
+
+
+def test_concurrent_ready_on_frozen_db_all_false_and_bounded(monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def frozen(*args, **kwargs):
+        calls.append(1)
+        release.wait(5)
+        raise OSError("too late")
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", frozen)
+    d = _db(timeout=0.3)
+    results = _concurrent_pings(d, n=3)
+    assert [ok for ok, _ in results] == [False, False, False]
+    assert max(t for _, t in results) < 1.0
+    assert len(calls) == 1  # the three callers shared one probe
+    release.set()
+
+
+def test_stuck_probe_is_replaced_after_timeout(monkeypatch):
+    first = threading.Event()
+    state = {"n": 0}
+
+    def connect(*args, **kwargs):
+        state["n"] += 1
+        if state["n"] == 1:
+            first.wait(5)  # lost in a black hole
+            raise OSError("late")
+        return _Conn()     # DB is back
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", connect)
+    d = _db(timeout=0.2)
+    assert d.ping() is False
+    time.sleep(0.25)       # the stuck probe is now older than timeout_s
+    assert d.ping() is True
+    first.set()
+
+
+def test_published_number_schema_matches_contract_shape():
+    schema = _Body.model_json_schema()["properties"]["tank_l"]
+    assert {k: schema[k] for k in ("type", "exclusiveMinimum", "maximum")} == \
+        {"type": "number", "exclusiveMinimum": 0, "maximum": 500}
+    assert "anyOf" not in schema and "gt" not in schema and "le" not in schema
+
+
+def test_ready_documents_503():
+    responses = make_client().app.openapi()["paths"]["/ready"]["get"]["responses"]
+    assert sorted(responses) == ["200", "503"]
