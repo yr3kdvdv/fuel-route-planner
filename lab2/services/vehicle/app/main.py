@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import Depends, Request
@@ -17,7 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from frp_platform.app import create_app
 from frp_platform.auth import Principal, user_principal
 from frp_platform.config import Settings
-from frp_platform.errors import ProblemError
+from frp_platform.errors import ProblemError, problem_responses
+from frp_platform.types import JsonNumber
 
 log = logging.getLogger("vehicle")
 settings = Settings.from_env(needs_database=True)
@@ -32,8 +32,8 @@ class VehicleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: Annotated[str, Field(max_length=80)] | None = None
     fuel_type: FuelType
-    tank_l: Annotated[Decimal, Field(gt=0, le=500, allow_inf_nan=False)]
-    consumption_l_per_100km: Annotated[Decimal, Field(gt=0, le=100, allow_inf_nan=False)]
+    tank_l: Annotated[JsonNumber, Field(gt=0, le=500, allow_inf_nan=False)]
+    consumption_l_per_100km: Annotated[JsonNumber, Field(gt=0, le=100, allow_inf_nan=False)]
 
 
 class Vehicle(BaseModel):
@@ -59,33 +59,35 @@ def _row(row) -> Vehicle:
 NOT_FOUND = ProblemError(404, "vehicle_not_found", "Профиль автомобиля не найден.")
 
 
+# Contract also lists 404 (unknown model_id): model_id arrives with the catalogue in B3, so
+# in B1 a model_id field is an unknown field (400) and 404 cannot happen.
 @app.post("/v1/vehicles", status_code=201, response_model=Vehicle, tags=["vehicles"],
-          summary="Создать профиль (ручной ввод, B1)")
+          summary="Создать профиль (ручной ввод, B1)",
+          responses=problem_responses(400, 401, 422, 503))
 def create_vehicle(body: VehicleCreate, request: Request,
                    who: Principal = Depends(user_principal)) -> Vehicle:
     vid = uuid.uuid4()
-    with request.app.state.db.connection() as conn:
-        row = conn.execute(
-            f"INSERT INTO vehicles (vehicle_id, owner_sub, label, source, fuel_type, tank_l,"
-            f" consumption_l_per_100km) VALUES (%s, %s, %s, 'manual', %s, %s, %s)"
-            f" RETURNING {COLUMNS}",
-            (vid, who.sub, body.label, body.fuel_type, body.tank_l,
-             body.consumption_l_per_100km)).fetchone()
+    row = request.app.state.db.run(lambda conn: conn.execute(
+        f"INSERT INTO vehicles (vehicle_id, owner_sub, label, source, fuel_type, tank_l,"
+        f" consumption_l_per_100km) VALUES (%s, %s, %s, 'manual', %s, %s, %s)"
+        f" RETURNING {COLUMNS}",
+        (vid, who.sub, body.label, body.fuel_type, body.tank_l,
+         body.consumption_l_per_100km)).fetchone())
     log.info("vehicle_created", extra={"vehicle_id": str(vid)})
     return _row(row)
 
 
 @app.get("/v1/vehicles/{vehicle_id}", response_model=Vehicle, tags=["vehicles"],
-         summary="Профиль владельца; чужой или несуществующий — 404")
+         summary="Профиль владельца; чужой или несуществующий — 404",
+         responses=problem_responses(401, 404, 503))
 def get_vehicle(vehicle_id: str, request: Request,
                 who: Principal = Depends(user_principal)) -> Vehicle:
     try:
         vid = uuid.UUID(vehicle_id)
     except ValueError:
         raise NOT_FOUND
-    with request.app.state.db.connection() as conn:
-        row = conn.execute(f"SELECT owner_sub, {COLUMNS} FROM vehicles WHERE vehicle_id = %s",
-                           (vid,)).fetchone()
+    row = request.app.state.db.run(lambda conn: conn.execute(
+        f"SELECT owner_sub, {COLUMNS} FROM vehicles WHERE vehicle_id = %s", (vid,)).fetchone())
     if row is None:
         raise NOT_FOUND
     if row[0] != who.sub:

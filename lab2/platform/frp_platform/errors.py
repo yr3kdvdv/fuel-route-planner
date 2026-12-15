@@ -16,6 +16,38 @@ TITLES = {
 }
 
 
+# OpenAPI description of problem+json responses. The authoritative schema is
+# lab2/contracts/openapi/common.v1.json#/components/schemas/Problem.
+PROBLEM_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "description": "RFC 9457. Коды — lab2/contracts/openapi/common.v1.json.",
+    "properties": {"type": {"type": "string"}, "title": {"type": "string"},
+                   "status": {"type": "integer"}, "detail": {"type": "string"},
+                   "instance": {"type": "string"}, "code": {"type": "string"},
+                   "request_id": {"type": "string", "format": "uuid"},
+                   "errors": {"type": "array", "items": {
+                       "type": "object", "properties": {"field": {"type": "string"},
+                                                        "code": {"type": "string"}}}}},
+    "required": ["type", "title", "status", "detail", "code", "request_id"],
+}
+_DESCRIPTIONS = {
+    400: "Синтаксически неверный запрос: не JSON, неверный тип, неизвестное поле, owner_id.",
+    401: "Нет токена, токен просрочен или подпись неверна.",
+    403: "Нет роли или сервису не разрешён X-On-Behalf-Of.",
+    404: "Ресурса нет или он принадлежит другому пользователю (тело одинаковое).",
+    422: "Семантически неверный ввод.",
+    503: "Своя БД недоступна или не ответила вовремя (database_unavailable).",
+}
+
+
+def problem_responses(*statuses: int) -> dict:
+    """`responses=` for a FastAPI route: problem+json bodies, as in the contract."""
+    return {s: {"description": _DESCRIPTIONS.get(s, "Ошибка."),
+                "content": {"application/problem+json": {
+                    "schema": {"$ref": "#/components/schemas/Problem"}}}}
+            for s in statuses}
+
+
 class ProblemError(Exception):
     def __init__(self, status: int, code: str, detail: str, *, errors=None, headers=None):
         super().__init__(code)

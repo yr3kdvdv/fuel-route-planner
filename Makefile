@@ -32,15 +32,17 @@ smoke:
 smoke-fast:
 	$(PYTHON) lab2/tests/smoke/smoke.py --skip-db-fault
 
-down:
+# down/clean need the same variables as up (compose checks ${VAR:?}): create .env if absent.
+down: env
 	$(COMPOSE) down --remove-orphans
 
-clean:
+clean: env
 	$(COMPOSE) down --remove-orphans --volumes
 
 unit:
 	$(DOCKER) build -q -f lab2/services/vehicle/Dockerfile -t frp/vehicle:dev lab2 >/dev/null
 	$(DOCKER) run --rm --network none -v "$(CURDIR)/lab2/platform/tests:/tests:ro" \
+	  -v "$(CURDIR)/lab2/contracts:/contracts:ro" \
 	  -e PYTHONDONTWRITEBYTECODE=1 frp/vehicle:dev python -m pytest -q -p no:cacheprovider /tests
 
 check:

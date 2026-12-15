@@ -12,6 +12,7 @@ x-svc-env: &svc-env
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   DB_POOL_MAX: "5"
   DB_TIMEOUT_S: "2"
+  DB_QUERY_TIMEOUT_S: "3"
   JWKS_REFRESH_COOLDOWN_S: "5"
 
 services:

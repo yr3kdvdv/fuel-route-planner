@@ -189,3 +189,135 @@ def test_config_requires_variables(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(ConfigError, match="SERVICE_NAME"):
         Settings.from_env(needs_database=True)
+
+
+# --- regressions from the Codex review of 53e3288 ---------------------------------------
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+from frp_platform import db as dbmod
+from frp_platform.errors import problem_responses
+from frp_platform.types import JsonNumber
+from pydantic import BaseModel, Field, ValidationError
+from typing import Annotated
+
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+
+class _FakePool:
+    """Mimics psycopg_pool: commit on normal exit, rollback on exception."""
+
+    def __init__(self):
+        self.log = []
+
+    @contextmanager
+    def connection(self, timeout=None):
+        try:
+            yield _FakeConn(self.log)
+        except BaseException:
+            self.log.append("rollback")
+            raise
+        else:
+            self.log.append("commit")
+
+
+def _db(query_timeout=0.3, timeout=0.3):
+    d = dbmod.Database("postgresql://unused/x", max_size=2, timeout_s=timeout,
+                       query_timeout_s=query_timeout)
+    d.pool = _FakePool()
+    return d
+
+
+def test_run_returns_503_at_deadline_and_abandoned_write_rolls_back():
+    d = _db()
+    wake = threading.Event()
+    started = time.monotonic()
+    with pytest.raises(ProblemError) as err:
+        d.run(lambda conn: wake.wait(5) and "inserted")
+    elapsed = time.monotonic() - started
+    assert (err.value.status, err.value.code) == (503, "database_unavailable")
+    assert elapsed < 1.0, elapsed  # bounded, not "until the DB wakes up"
+    wake.set()  # the frozen server answers later ...
+    for _ in range(50):
+        if d.pool.log:
+            break
+        time.sleep(0.02)
+    assert d.pool.log == ["rollback"]  # ... but the client saw 503, so nothing is committed
+
+
+def test_run_commits_in_time():
+    d = _db()
+    assert d.run(lambda conn: "row") == "row"
+    assert d.pool.log == ["commit"]
+
+
+def test_ping_is_bounded_and_single_flight(monkeypatch):
+    release = threading.Event()
+
+    def frozen_connect(*args, **kwargs):
+        release.wait(5)
+        raise OSError("server woke up too late")
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", frozen_connect)
+    d = _db(timeout=0.3)
+    started = time.monotonic()
+    assert d.ping() is False
+    assert time.monotonic() - started < 1.0
+    started = time.monotonic()
+    assert d.ping() is False  # previous probe still stuck: answer at once, no new thread
+    assert time.monotonic() - started < 0.1
+    release.set()
+
+
+class _Body(BaseModel):
+    tank_l: Annotated[JsonNumber, Field(gt=0, le=500)]
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ('{"tank_l": 50}', "ok"), ('{"tank_l": 50.5}', "ok"),
+    ('{"tank_l": "50"}', "decimal_type"), ('{"tank_l": "7.0"}', "decimal_type"),
+    ('{"tank_l": true}', "decimal_type"), ('{"tank_l": 0}', "greater_than"),
+])
+def test_json_number_rejects_strings_and_bools(raw, expected):
+    try:
+        _Body.model_validate_json(raw)
+        got = "ok"
+    except ValidationError as exc:
+        got = exc.errors()[0]["type"]
+    assert got == expected
+    assert _Body.model_validate({"tank_l": 50}).tank_l == 50
+    with pytest.raises(ValidationError):
+        _Body.model_validate({"tank_l": "50"})  # FastAPI validates parsed JSON like this
+
+
+def test_openapi_has_security_and_problem_errors_only():
+    app = make_client().app
+
+    @app.get("/v1/doc/{item_id}", responses=problem_responses(401, 404, 503))
+    def doc(item_id: str, who: Principal = Depends(user_principal)):
+        return {}
+
+    app.openapi_schema = None
+    op = app.openapi()["paths"]["/v1/doc/{item_id}"]["get"]
+    assert op["security"] == [{"userBearer": []}]
+    assert sorted(op["responses"]) == ["200", "401", "404", "503"]  # no automatic 422
+    assert all("application/problem+json" in op["responses"][c]["content"]
+               for c in ("401", "404", "503"))
+    assert "HTTPValidationError" not in str(app.openapi())
+
+
+def test_every_platform_code_is_in_the_contract():
+    contract = Path("/contracts/openapi/common.v1.json")
+    if not contract.exists():
+        pytest.skip("contracts are mounted by make unit")
+    enum = set(json.loads(contract.read_text())["components"]["schemas"]["Problem"]
+               ["properties"]["code"]["enum"])
+    used = {"internal_error", "route_not_found", "token_missing", "token_invalid",
+            "token_expired", "database_unavailable", "not_ready", "bad_request",
+            "unknown_field", "owner_id_forbidden", "validation_failed", "on_behalf_not_allowed",
+            "vehicle_not_found"}
+    assert used - enum == set()

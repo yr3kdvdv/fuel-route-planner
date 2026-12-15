@@ -36,6 +36,12 @@ COMPOSE = shlex.split(os.environ.get(
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 RESULTS = []  # (id, title, expected, actual, ok)
+# Every gateway response: (method, path, status, number of X-Request-ID headers).
+# Counted on the raw header list, not on a dict that would merge duplicates.
+RID_HEADERS = []
+PROBLEM_CODES = set()  # every problem+json "code" the smoke has seen
+CONTRACT_COMMON = ROOT / "lab2" / "contracts" / "openapi" / "common.v1.json"
+CONTRACT_VEHICLE = ROOT / "lab2" / "contracts" / "openapi" / "vehicle.v1.json"
 
 
 def anon(value: str) -> str:
@@ -76,14 +82,19 @@ def http(method: str, path: str, token: str | None = None, body=None, headers=No
     req = urllib.request.Request(base + path, data=data, method=method, headers=req_headers)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            status, hdrs, payload = resp.status, dict(resp.headers), resp.read()
+            status, raw_hdrs, payload = resp.status, resp.headers, resp.read()
     except urllib.error.HTTPError as err:
-        status, hdrs, payload = err.code, dict(err.headers), err.read()
+        status, raw_hdrs, payload = err.code, err.headers, err.read()
     try:
         parsed = json.loads(payload) if payload else None
     except ValueError:
         parsed = payload.decode(errors="replace")
-    hdrs = {k.lower(): v for k, v in hdrs.items()}
+    if base == GATEWAY:
+        RID_HEADERS.append((method, path.split("?")[0], status,
+                            len(raw_hdrs.get_all("X-Request-ID") or [])))
+    if isinstance(parsed, dict) and isinstance(parsed.get("code"), str) and status >= 400:
+        PROBLEM_CODES.add(parsed["code"])
+    hdrs = {k.lower(): v for k, v in raw_hdrs.items()}
     return status, hdrs, parsed
 
 
@@ -265,6 +276,11 @@ def main() -> int:
     check("E4", "неизвестное поле", "400 unknown_field", f"{status} {code_of(body)}")
     status, _, body = http("POST", "/v1/vehicles", token_a, {"tank_l": "много"})
     check("E5", "неверный тип поля", "400 bad_request", f"{status} {code_of(body)}")
+    for cid, field, value in (("E5a", "tank_l", "50"), ("E5b", "consumption_l_per_100km", "7"),
+                              ("E5c", "tank_l", True), ("E5d", "consumption_l_per_100km", "7.0")):
+        status, _, body = http("POST", "/v1/vehicles", token_a, dict(vehicle, **{field: value}))
+        check(cid, f"{field}={json.dumps(value)} (строка/логическое вместо числа)",
+              "400 bad_request", f"{status} {code_of(body)}")
     status, _, body = http("GET", "/v1/vehicles/not-a-uuid", token_a)
     check("E6", "некорректный id", "404 vehicle_not_found", f"{status} {code_of(body)}")
     leaked = any(word in json.dumps(body) for word in ("Traceback", "psycopg", "postgres:"))
@@ -325,6 +341,40 @@ def main() -> int:
               f"{to_down if to_down is None else round(to_down, 1)} с; start→/ready 200 через "
               f"{to_ready if to_ready is None else round(to_ready, 1)} с")
 
+        # --- database frozen (compose pause): TCP alive, no answers ----------------------
+        try:
+            compose("pause", "postgres", check_rc=True)
+            t_ready = time.monotonic()
+            status, body = ready()
+            ready_s = time.monotonic() - t_ready
+            check("P1", "postgres на паузе: /ready отвечает ≤ 3 с", "503 down ≤3с",
+                  f"{status} {(body or {}).get('checks', {}).get('database') if isinstance(body, dict) else body} "
+                  f"{'≤3с' if ready_s <= 3 else f'{ready_s:.1f}с'}")
+            t_get = time.monotonic()
+            status, _, body = http("GET", path, token_a)
+            get_s = time.monotonic() - t_get
+            check("P2", "postgres на паузе: GET профиля ≤ 5 с", "503 database_unavailable ≤5с",
+                  f"{status} {code_of(body)} {'≤5с' if get_s <= 5 else f'{get_s:.1f}с'}")
+            pause_label = "pause-" + uuid.uuid4().hex[:8]
+            status, _, body = http("POST", "/v1/vehicles", token_a,
+                                   dict(vehicle, label=pause_label))
+            check("P2b", "postgres на паузе: POST профиля", "503 database_unavailable",
+                  f"{status} {code_of(body)}")
+            print(f"      замеры паузы: /ready {ready_s:.1f} с, GET {get_s:.1f} с")
+        finally:
+            compose("unpause", "postgres")  # always, even if a check above raised
+        to_back = wait_for(lambda: ready()[0] == 200, 60)
+        status, _, again = http("GET", path, token_a)
+        check("P3", "после unpause: /ready 200 и GET тех же данных", "200 same",
+              f"{status if to_back is not None else 'ready-timeout'} "
+              f"{'same' if again == created else 'different'}")
+        time.sleep(1)  # let the abandoned worker finish (it must roll back)
+        proc = compose("exec", "-T", "postgres", "sh", "-c",
+                       'psql -U "$POSTGRES_USER" -d vehicle_db -tAc '
+                       f'"select count(*) from vehicles where label = \'{pause_label}\'"')
+        check("P4", "после unpause запись из POST с ответом 503 не появилась", "0",
+              proc.stdout.strip())
+
         # --- access component outage and key rotation ---------------------------------
         compose("stop", "auth", check_rc=True)
         status, hdrs, body = http("GET", path, token_a)
@@ -371,6 +421,45 @@ def main() -> int:
                env["VEHICLE_DB_PASSWORD"]]
     all_logs = compose("logs", "--no-color").stdout
     check("L4", "в логах нет токенов и паролей", False, any(s and s in all_logs for s in secrets))
+
+    # --- OpenAPI of the running service vs. the contract ----------------------------------
+    status, live = in_net("vehicle", "GET", "http://127.0.0.1:8004/openapi.json")
+    contract = json.loads(CONTRACT_VEHICLE.read_text())
+    diffs = []
+    for p_, ops in (live or {}).get("paths", {}).items():
+        for m_, op in ops.items():
+            if p_ in ("/health", "/ready") or m_ not in ("get", "post", "put", "patch", "delete"):
+                continue
+            ref = contract["paths"].get(p_, {}).get(m_)
+            if ref is None:
+                diffs.append(f"{m_.upper()} {p_}: нет в контракте")
+                continue
+            want, got = set(ref["responses"]), set(op.get("responses", {}))
+            # Contract codes that cannot occur in B1, each with a reason (B3 adds them).
+            not_in_b1 = {("post", "/v1/vehicles"): {"404"}}.get((m_, p_), set())  # model_id
+            if not got <= want or want - got != not_in_b1:
+                diffs.append(f"{m_.upper()} {p_}: ответы {sorted(got)}, контракт {sorted(want)},"
+                             f" допустимо без {sorted(not_in_b1)}")
+            ref_sec = sorted(k for r in ref.get("security", []) for k in r)
+            got_sec = sorted(k for r in op.get("security", []) for k in r)
+            if ref_sec != got_sec:
+                diffs.append(f"{m_.upper()} {p_}: security {got_sec} ≠ {ref_sec}")
+            for code_, resp_ in op.get("responses", {}).items():
+                if code_.startswith(("4", "5")) and "application/problem+json" not in resp_.get("content", {}):
+                    diffs.append(f"{m_.upper()} {p_} {code_}: не problem+json")
+    check("O1", "OpenAPI vehicle: коды ответов и security как в контракте", "совпадает",
+          "совпадает" if status == 200 and not diffs else "; ".join(diffs)[:300] or str(status))
+
+    multi = sorted({f"{m} {p} {s}={n}" for m, p, s, n in RID_HEADERS if n != 1})
+    check("X1", f"ровно один X-Request-ID в каждом ответе шлюза ({len(RID_HEADERS)} ответов)",
+          "нарушений нет", "нарушений нет" if not multi else ", ".join(multi)[:300])
+
+    enum = set(json.loads(CONTRACT_COMMON.read_text())["components"]["schemas"]["Problem"]
+               ["properties"]["code"]["enum"])
+    gateway_404 = http("GET", "/no-such-route")[2]
+    PROBLEM_CODES.add(code_of(gateway_404))
+    check("C1", f"все коды problem+json есть в common.v1.json ({len(PROBLEM_CODES)})",
+          "вне контракта: нет", "вне контракта: " + (", ".join(sorted(PROBLEM_CODES - enum)) or "нет"))
 
     failed = [r for r in RESULTS if not r[4]]
     print(f"\nИтог: {len(RESULTS) - len(failed)}/{len(RESULTS)} PASS за "

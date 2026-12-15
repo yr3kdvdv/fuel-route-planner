@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .auth import TokenVerifier
 from .config import Settings
 from .db import Database
-from .errors import ProblemError, classify_validation, problem_response
+from .errors import PROBLEM_SCHEMA, ProblemError, classify_validation, problem_response
 from .logs import request_id_var, setup_logging
 
 UUID_LOWER = "0123456789abcdef-"
@@ -36,7 +36,8 @@ def create_app(settings: Settings, *, title: str, version: str = "1.0.0",
                not_found_code: str = "bad_request") -> FastAPI:
     log = setup_logging(settings.service_name, settings.log_level)
     if database is None and settings.database_url:
-        database = Database(settings.database_url, settings.db_pool_max, settings.db_timeout_s)
+        database = Database(settings.database_url, settings.db_pool_max, settings.db_timeout_s,
+                            settings.db_query_timeout_s)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -100,6 +101,28 @@ def create_app(settings: Settings, *, title: str, version: str = "1.0.0",
                                     request.url.path)
         return problem_response(exc.status_code if exc.status_code in (400, 401, 403) else 400,
                                 "bad_request", "Неверный запрос.", request.url.path)
+
+    def openapi_schema():
+        # FastAPI adds a 422 HTTPValidationError (application/json) to every route with
+        # parameters. Our errors are problem+json and 422 exists only where a route
+        # declares it via problem_responses(), so the automatic one is removed.
+        if app.openapi_schema:
+            return app.openapi_schema
+        from fastapi.openapi.utils import get_openapi
+        schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+        for ops in schema.get("paths", {}).values():
+            for op in ops.values():
+                auto = op.get("responses", {}).get("422", {})
+                if "HTTPValidationError" in str(auto.get("content", {})):
+                    del op["responses"]["422"]
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        schemas.pop("HTTPValidationError", None)
+        schemas.pop("ValidationError", None)
+        schemas["Problem"] = PROBLEM_SCHEMA
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi_schema
 
     @app.get("/health", tags=["service"], summary="Процесс жив")
     def health():

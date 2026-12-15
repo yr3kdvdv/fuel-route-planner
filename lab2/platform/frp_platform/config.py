@@ -29,6 +29,7 @@ class Settings:
     on_behalf_allowed_callers: frozenset[str] = field(default_factory=frozenset)
     db_pool_max: int = 5
     db_timeout_s: float = 2.0
+    db_query_timeout_s: float = 3.0
     jwks_refresh_cooldown_s: float = 5.0
     log_level: str = "INFO"
 
@@ -46,6 +47,7 @@ class Settings:
             on_behalf_allowed_callers=frozenset(c.strip() for c in callers.split(",") if c.strip()),
             db_pool_max=int(os.environ.get("DB_POOL_MAX", "5")),
             db_timeout_s=float(os.environ.get("DB_TIMEOUT_S", "2")),
+            db_query_timeout_s=float(os.environ.get("DB_QUERY_TIMEOUT_S", "3")),
             jwks_refresh_cooldown_s=float(os.environ.get("JWKS_REFRESH_COOLDOWN_S", "5")),
             log_level=os.environ.get("LOG_LEVEL", "INFO").upper(),
         )

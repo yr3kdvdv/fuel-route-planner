@@ -10,12 +10,17 @@ import logging
 from dataclasses import dataclass, field
 
 import jwt
-from fastapi import Request
+from fastapi import Depends, Request
+from fastapi.security import HTTPBearer
 
 from .config import Settings
 from .errors import ProblemError
 
 log = logging.getLogger("frp.auth")
+# Only for OpenAPI: the operation shows `security: [{"userBearer": []}]` as in the
+# contract. Verification itself is done below (auto_error=False keeps our 401 bodies).
+user_bearer_scheme = HTTPBearer(scheme_name="userBearer", auto_error=False,
+                                description="Пользовательский JWT компонента доступа. Владелец = sub.")
 WWW = {"WWW-Authenticate": "Bearer"}
 
 
@@ -63,7 +68,7 @@ def bearer(request: Request) -> str:
     return token.strip()
 
 
-def user_principal(request: Request) -> Principal:
+def user_principal(request: Request, _doc=Depends(user_bearer_scheme)) -> Principal:
     """Only a user token is accepted (external operations such as GET /v1/vehicles/{id})."""
     verifier: TokenVerifier = request.app.state.verifier
     claims = verifier.verify(bearer(request), verifier.settings.user_audience)

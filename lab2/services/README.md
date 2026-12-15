@@ -10,7 +10,9 @@
 | Ошибки `application/problem+json` с кодами контракта. 400 — синтаксис, неизвестное поле, `owner_id`. 422 — значения. Stack trace остаётся только в логе | `errors.py`, `app.py` |
 | Проверка JWT (RS256, `iss`, `aud`, `exp`) по JWKS компонента доступа и `X-On-Behalf-Of` с allowlist `ON_BEHALF_ALLOWED_CALLERS` | `auth.py` |
 | `GET /health`: процесс жив. `GET /ready`: своя БД отвечает за 2 с, иначе 503 `not_ready` | `app.py` |
-| Пул БД (не больше 5 соединений) стартует без БД и сам восстанавливается. Сбой БД превращается в 503 `database_unavailable` | `db.py` |
+| Пул БД (не больше 5 соединений) стартует без БД и сам восстанавливается. Все запросы идут через `db.run(lambda conn: ...)` с пределом `DB_QUERY_TIMEOUT_S`: сбой или «замёрзшая» БД дают 503 `database_unavailable`, брошенная запись откатывается | `db.py` |
+| `JsonNumber`: только JSON-число. Строка `"50"` и `true` дают 400, а не превращаются в число | `types.py` |
+| `problem_responses(401, 404, ...)` и схема `userBearer`: OpenAPI операции совпадает с контрактом по кодам и `security`, все ошибки — `application/problem+json` | `errors.py`, `auth.py`, `app.py` |
 | Миграции `python -m frp_platform.migrate migrations`: свои SQL-файлы, advisory lock, контроль изменения применённых файлов | `migrate.py` |
 | OpenAPI сервиса: `/openapi.json` и `/docs` во внутренней сети. Источник истины — `lab2/contracts/openapi/<service>.v1.json` | FastAPI |
 
@@ -21,7 +23,7 @@
 3. Положить миграции в `services/<name>/migrations/0001_*.sql`. Роль и БД `<name>_svc` / `<name>_db` уже созданы init-скриптом PostgreSQL.
 4. Добавить в `lab2/compose.yaml` пару `<name>-migrate` и `<name>`: `DATABASE_URL` своей роли, `ON_BEHALF_ALLOWED_CALLERS` по контракту, лимиты CPU и памяти.
 5. Добавить внешние пути `/v1/...` в `lab2/gateway/nginx.conf` с `auth_request`. Пути `/internal/*` в шлюз не добавлять.
-6. Расширить `make smoke` проверками сервиса: владелец, 401, скрывающий 404, `/ready` при остановленной БД.
+6. Расширить `make smoke` проверками сервиса: владелец, 401, скрывающий 404, `/ready` при остановленной и замороженной БД, OpenAPI против контракта (O1).
 
 ## Отдельный запуск
 
