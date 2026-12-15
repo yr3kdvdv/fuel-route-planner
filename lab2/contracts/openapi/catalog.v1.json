@@ -20,7 +20,7 @@
       "get": {
         "operationId": "listStations",
         "summary": "Станции в bbox или радиусе",
-        "description": "Ровно один режим: bbox или lat+lon+radius_m.",
+        "description": "Ровно один режим: bbox или lat+lon+radius_m. bbox: края включены, порядок по station_id. Радиус: метры по прямой (WGS 84), станция с distance_m = radius_m включается, порядок по distance_m, затем station_id. Это кандидаты, а не дорожная достижимость.",
         "tags": [
           "catalog"
         ],
@@ -87,8 +87,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "description": "Сеть, точное совпадение без учёта регистра."
           },
           {
             "name": "limit",
@@ -129,7 +132,8 @@
                           "osm_id": {
                             "type": "integer",
                             "description": "ID объекта OSM.",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9223372036854775807
                           },
                           "name": {
                             "type": "string",
@@ -263,7 +267,8 @@
                     "osm_id": {
                       "type": "integer",
                       "description": "ID объекта OSM.",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
                     },
                     "name": {
                       "type": "string",
@@ -335,7 +340,7 @@
       "post": {
         "operationId": "corridor",
         "summary": "Станции в коридоре маршрута",
-        "description": "Внутренний (planner). Без фильтра топлива, чтобы planner объяснил fuel_type_mismatch.",
+        "description": "Внутренний (planner). Без фильтра топлива, чтобы planner объяснил fuel_type_mismatch. Станции с distance_from_line_m ≤ buffer_m (граница включена), порядок по offset_along_route_m от первой точки линии. Дорожную достижимость не проверяет. Линия нулевой длины → 422.",
         "tags": [
           "internal"
         ],
@@ -377,7 +382,8 @@
                           "osm_id": {
                             "type": "integer",
                             "description": "ID объекта OSM.",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9223372036854775807
                           },
                           "name": {
                             "type": "string",
@@ -511,7 +517,7 @@
       "post": {
         "operationId": "batchUpsert",
         "summary": "Пачка изменений от import",
-        "description": "Внутренний (import). Идемпотентно по (osm_type, osm_id).",
+        "description": "Внутренний (import). Идемпотентно по (osm_type, osm_id): node/42 и way/42 — разные станции. Писать может только сервисный токен из CATALOG_BATCH_CALLERS (svc:import), иначе 403 forbidden_role. Вся пачка — одна транзакция. Не больше 1000 элементов в upserts и в deletes, один ключ — не больше одного раза в пачке (иначе 422). Повтор той же пачки даёт created=0, updated=0, deleted=0.",
         "tags": [
           "internal"
         ],
@@ -572,6 +578,9 @@
           "401": {
             "$ref": "common.v1.json#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "common.v1.json#/components/responses/Forbidden"
+          },
           "422": {
             "$ref": "common.v1.json#/components/responses/Unprocessable"
           },
@@ -606,7 +615,8 @@
                         "osm_id": {
                           "type": "integer",
                           "description": "ID объекта OSM.",
-                          "minimum": 1
+                          "minimum": 1,
+                          "maximum": 9223372036854775807
                         },
                         "name": {
                           "type": "string",
@@ -652,7 +662,8 @@
                         "opening_hours",
                         "timezone"
                       ]
-                    }
+                    },
+                    "maxItems": 1000
                   },
                   "deletes": {
                     "type": "array",
@@ -669,14 +680,16 @@
                         },
                         "osm_id": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 1,
+                          "maximum": 9223372036854775807
                         }
                       },
                       "required": [
                         "osm_type",
                         "osm_id"
                       ]
-                    }
+                    },
+                    "maxItems": 1000
                   }
                 },
                 "required": [

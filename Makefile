@@ -5,6 +5,8 @@
 #   make down     stop and remove containers, keep data volumes
 #   make clean    down + delete volumes (clean state for the next `make up`)
 #   make unit     platform unit tests inside the service image (no network)
+#   make test     unit + catalog tests on a live process with a throwaway PostGIS
+#   make contracts  OpenAPI/event schemas, embedded examples, catalog code vs. contract
 #   make check    kit check (tools/check.py), independent of the application
 
 # Docker Desktop on macOS may not put docker in PATH: fall back to the app bundle.
@@ -14,7 +16,7 @@ COMPOSE := $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frp
 export COMPOSE
 PYTHON ?= python3
 
-.PHONY: doctor env up smoke smoke-fast down clean unit check logs ps stats
+.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test contracts check logs ps stats
 
 doctor:
 	@DOCKER="$(DOCKER)" sh lab2/scripts/doctor.sh
@@ -44,6 +46,15 @@ unit:
 	$(DOCKER) run --rm --network none -v "$(CURDIR)/lab2/platform/tests:/tests:ro" \
 	  -v "$(CURDIR)/lab2/contracts:/contracts:ro" \
 	  -e PYTHONDONTWRITEBYTECODE=1 frp/vehicle:dev python -m pytest -q -p no:cacheprovider /tests
+
+test: unit catalog-test
+
+# Own containers and network (frp-catalog-test-*), tmpfs database: does not touch `make up`.
+catalog-test:
+	DOCKER="$(DOCKER)" sh lab2/services/catalog/tests/run.sh
+
+contracts:
+	DOCKER="$(DOCKER)" sh lab2/tests/contracts/run.sh
 
 check:
 	$(PYTHON) tools/check.py

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""B1 smoke: access, isolation and readiness through the real gateway and processes.
+"""B1 + B2 smoke: access, isolation, readiness and the station catalog through the real
+gateway and processes.
 
 Runs on the host with the standard library only (Python 3.9+). Prints statuses and
 anonymised IDs, never tokens or passwords. Exit code 1 if any check fails.
@@ -169,6 +170,27 @@ def parallel_ready(pairs: int):
         return [[[0, proc.stderr.strip()[-80:], 0]]]
 
 
+SERVICE_TOKEN = r'''
+import json, os, sys, urllib.request as u
+want = sys.stdin.read().strip()
+clients = dict(c.rsplit(":", 1) for c in os.environ["AUTH_SERVICE_CLIENTS"].split(","))
+r = u.Request("http://127.0.0.1:8000/internal/v1/auth/service-token",
+              data=json.dumps({"client_id": want, "client_secret": clients[want]}).encode(),
+              headers={"Content-Type": "application/json"})
+print(json.load(u.urlopen(r))["access_token"])
+'''
+
+
+def service_token(client_id: str) -> str:
+    """Service token issued inside the network; the client id travels via stdin."""
+    proc = compose("exec", "-T", "auth", "python", "-c", SERVICE_TOKEN, stdin=client_id)
+    return proc.stdout.strip()
+
+
+def ids_of(body) -> list:
+    return [s.get("station_id") for s in body.get("stations", [])] if isinstance(body, dict) else []
+
+
 def code_of(body) -> str | None:
     return body.get("code") if isinstance(body, dict) else None
 
@@ -293,6 +315,63 @@ def main() -> int:
                           {"Authorization": "Bearer " + svc_token, "X-On-Behalf-Of": sub_a})
     check("I8", "GET /v1/vehicles сервисным токеном напрямую закрыт", 401, status)
 
+    # --- catalog (B2, #3): search through the gateway, internal update by OSM key ----------
+    dataset = json.loads((ROOT / "lab2" / "tests" / "data" / "catalog-stations.json").read_text())
+    batch_body = {k: dataset[k] for k in ("import_id", "upserts", "deletes")}
+    import_token, planner_token = service_token("svc:import"), service_token("svc:planner")
+    check("CT1", "сервисные токены svc:import и svc:planner", True,
+          import_token.count(".") == 2 and planner_token.count(".") == 2)
+    batch_url = "http://catalog:8002/internal/v1/stations/batch"
+    status, body = in_net("auth", "POST", batch_url, {"Authorization": "Bearer " + import_token},
+                          batch_body)
+    first = body if isinstance(body, dict) else {}
+    check("CT2", "svc:import загружает 10 станций", "200, created+unchanged=10, updated=0",
+          f"{status}, created+unchanged={first.get('created', 0) + first.get('unchanged', 0)},"
+          f" updated={first.get('updated')}")
+    status, body = in_net("auth", "POST", batch_url, {"Authorization": "Bearer " + import_token},
+                          batch_body)
+    check("CT3", "повтор той же пачки ничего не меняет", "200 0/0/10/0",
+          f"{status} {'/'.join(str((body or {}).get(k)) for k in ('created', 'updated', 'unchanged', 'deleted'))}")
+    status, body = in_net("auth", "POST", batch_url, {"Authorization": "Bearer " + planner_token},
+                          batch_body)
+    check("CT4", "svc:planner пишет в каталог", "403 forbidden_role", f"{status} {code_of(body)}")
+    cat_rid = str(uuid.uuid4())
+    radius = "/v1/stations?lat=47.1585&lon=27.6014&radius_m=1000"
+    status, hdrs, body = http("GET", radius, token_a, headers={"X-Request-ID": cat_rid})
+    check("CT5", "водитель: АЗС в 1000 м от центра Ясс через шлюз",
+          "200 st-node-1004,st-node-1001,st-node-1002", f"{status} {','.join(ids_of(body))}")
+    status, _, body = http("GET", "/v1/stations?bbox=27.58,47.15,27.62,47.168&fuel_type=diesel", token_a)
+    check("CT6", "водитель: дизель в видимой области карты", "200 st-node-1001",
+          f"{status} {','.join(ids_of(body))}")
+    status, _, body = http("GET", "/v1/stations?bbox=27.62,47.15,27.58,47.168", token_a)
+    check("CT7", "перевёрнутый bbox", "422 validation_failed", f"{status} {code_of(body)}")
+    status, _, body = http("GET", radius)
+    check("CT8", "поиск без токена", "401 token_missing", f"{status} {code_of(body)}")
+    status, _, body = http("POST", "/internal/v1/stations/corridor", token_a, {})
+    check("CT9", "шлюз не публикует коридор", "404 route_not_found", f"{status} {code_of(body)}")
+    corridor = {"geometry": {"type": "LineString", "coordinates": [[27.70, 47.00], [27.70, 46.70]]},
+                "buffer_m": 1000}
+    status, body = in_net("auth", "POST", "http://catalog:8002/internal/v1/stations/corridor",
+                          {"Authorization": "Bearer " + planner_token}, corridor)
+    check("CT10", "svc:planner: коридор 1000 м", "200 st-node-2001,st-node-2003",
+          f"{status} {','.join(ids_of(body))}")
+    status, _, node42 = http("GET", "/v1/stations/st-node-42", token_a)
+    status_w, _, way42 = http("GET", "/v1/stations/st-way-42", token_a)
+    check("CT11", "node/42 и way/42 — разные станции", "200/200 MOL Nicolina/Lukoil Pacurari",
+          f"{status}/{status_w} {(node42 or {}).get('name')}/{(way42 or {}).get('name')}")
+    compose("restart", "catalog", check_rc=True)
+    cat_ready = lambda: in_net("catalog", "GET", "http://127.0.0.1:8002/ready")
+    wait_for(lambda: cat_ready()[0] == 200, 60)
+    status, _, after = http("GET", "/v1/stations/st-way-42", token_a)
+    check("CT12", "после restart catalog way/42 на месте", "200 same",
+          f"{status} {'same' if after == way42 else 'different'}")
+    try:
+        socket.create_connection(("127.0.0.1", 8002), timeout=1).close()
+        cat_exposed = True
+    except OSError:
+        cat_exposed = False
+    check("CT13", "порт catalog 8002 закрыт на хосте", False, cat_exposed)
+
     # --- input errors -----------------------------------------------------------------
     status, _, body = http("POST", "/v1/vehicles", token_a, dict(vehicle, tank_l=0))
     check("E1", "tank_l=0", "422 validation_failed", f"{status} {code_of(body)}")
@@ -363,6 +442,11 @@ def main() -> int:
         check("F3", "GET профиля без БД", "503 database_unavailable", f"{status} {code_of(body)}")
         check("F4", "в 503 нет деталей подключения", False,
               any(w in json.dumps(body) for w in ("psycopg", "5432", "vehicle_svc", "Traceback")))
+        status, body = cat_ready()
+        check("CT14", "БД остановлена: catalog /ready", "503 down",
+              f"{status} {(body or {}).get('checks', {}).get('database')}")
+        status, _, body = http("GET", radius, token_a)
+        check("CT15", "БД остановлена: поиск АЗС", "503 database_unavailable", f"{status} {code_of(body)}")
         t_start = time.monotonic()
         compose("start", "postgres", check_rc=True)
         to_ready = wait_for(lambda: ready()[0] == 200, 60)
@@ -370,6 +454,10 @@ def main() -> int:
         status, _, again = http("GET", path, token_a)
         check("F6", "повтор GET после восстановления", "200 same",
               f"{status} {'same' if again == created else 'different'}")
+        wait_for(lambda: cat_ready()[0] == 200, 60)
+        status, _, body = http("GET", radius, token_a)
+        check("CT16", "после перезапуска PostgreSQL каталог сохранён", "200 st-node-1004,st-node-1001,st-node-1002",
+              f"{status} {','.join(ids_of(body))}")
         print(f"      замеры: compose stop postgres {stop_s:.1f} с; /ready→503 через "
               f"{to_down if to_down is None else round(to_down, 1)} с; start→/ready 200 через "
               f"{to_ready if to_ready is None else round(to_ready, 1)} с")
@@ -437,7 +525,7 @@ def main() -> int:
 
     # --- logs: required fields, request_id trace, no secrets ------------------------------
     parsed, not_json, nginx_errors = [], 0, 0
-    for svc in ("vehicle", "auth", "gateway"):
+    for svc in ("vehicle", "auth", "gateway", "catalog"):
         for line in compose("logs", "--no-color", "--no-log-prefix", svc).stdout.splitlines():
             try:
                 parsed.append(json.loads(line))
@@ -450,16 +538,22 @@ def main() -> int:
     fields_ok = bool(parsed) and all(
         all(k in rec for k in ("timestamp", "service", "level", "request_id", "message"))
         for rec in parsed)
-    check("L1", f"vehicle/auth и access-лог шлюза — JSON с 5 полями ({len(parsed)} строк)",
+    check("L1", f"vehicle/auth/catalog и access-лог шлюза — JSON с 5 полями ({len(parsed)} строк)",
           "0 не-JSON, поля есть", f"{not_json} не-JSON, поля {'есть' if fields_ok else 'нет'}")
     print(f"      error_log nginx (не JSON, формат nginx): {nginx_errors} строк, проверены в L4")
     traced = sorted({r["service"] for r in parsed if r.get("request_id") == rid})
     check("L2", "request_id A1 виден в шлюзе, auth и vehicle", "auth,gateway,vehicle",
           ",".join(traced))
+    traced = sorted({r["service"] for r in parsed if r.get("request_id") == cat_rid})
+    check("CT17", "request_id поиска АЗС виден в шлюзе, auth и catalog", "auth,catalog,gateway",
+          ",".join(traced))
+    check("CT18", "координаты водителя не попали в логи", False,
+          any("47.1585" in json.dumps(r) for r in parsed))  # the query string is never logged
     check("L3", "owner_mismatch записан в лог vehicle", True,
           any(r.get("message") == "owner_mismatch" for r in parsed))
-    secrets = new_tokens + [token_a, token_b, svc_token, pass_a, pass_b, "Bearer ey", env["POSTGRES_PASSWORD"],
-               env["VEHICLE_DB_PASSWORD"]]
+    secrets = new_tokens + [token_a, token_b, svc_token, import_token, planner_token, pass_a, pass_b,
+               "Bearer ey", env["POSTGRES_PASSWORD"], env["VEHICLE_DB_PASSWORD"],
+               env["CATALOG_DB_PASSWORD"]]
     all_logs = compose("logs", "--no-color").stdout
     check("L4", "в логах нет токенов и паролей", False, any(s and s in all_logs for s in secrets))
 

@@ -1,0 +1,55 @@
+{
+  "description": "B2 (#3) catalog test set: 10 fictional stations with known coordinates around Iasi and on a straight test route south of it. Names and brands are illustrative, not real OSM data. The file is a ready body for POST /internal/v1/stations/batch (import_id + upserts + deletes).",
+  "units": {
+    "location": "WGS 84 degrees, object {lat, lon}",
+    "geojson_and_bbox_order": "lon first: GeoJSON [lon, lat]; bbox=min_lon,min_lat,max_lon,max_lat",
+    "distances": "metres on the WGS 84 spheroid (PostGIS geography); straight line, not road distance"
+  },
+  "reference_points": {
+    "iasi_center": {"lat": 47.1585, "lon": 27.6014},
+    "test_route": {"type": "LineString", "coordinates": [[27.70, 47.00], [27.70, 46.70]],
+                   "note": "meridian 27.70 E from 47.00 N to 46.70 N, about 33.4 km"}
+  },
+  "approx_distances_m": {
+    "from_iasi_center": {"st-node-1004": 484, "st-node-1001": 500, "st-node-1002": 907,
+                         "st-node-1003": 1501, "st-node-42": 1557, "st-way-42": 2696},
+    "from_test_route": {"st-node-2001": 499, "st-node-2003": 100, "st-node-2002": 2000,
+                        "st-node-2004": 2224},
+    "offset_along_test_route": {"st-node-2001": 10008, "st-node-2002": 20015,
+                                "st-node-2003": 25019}
+  },
+  "import_id": "3b2f7c1e-0a4d-4c8e-9f21-6d5e8a7b9c01",
+  "upserts": [
+    {"osm_type": "node", "osm_id": 1001, "name": "Petrom Centru", "brand": "Petrom",
+     "location": {"lat": 47.1630, "lon": 27.6014}, "fuel_types": ["petrol", "diesel"],
+     "opening_hours": "24/7", "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 1002, "name": "OMV Copou", "brand": "OMV",
+     "location": {"lat": 47.1585, "lon": 27.6134}, "fuel_types": ["petrol"],
+     "opening_hours": "Mo-Fr 06:00-22:00", "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 1003, "name": "Rompetrol Tatarasi", "brand": "Rompetrol",
+     "location": {"lat": 47.1720, "lon": 27.6014}, "fuel_types": ["diesel", "lpg"],
+     "opening_hours": null, "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 1004, "name": "Benzinarie fara retea", "brand": null,
+     "location": {"lat": 47.1585, "lon": 27.5950}, "fuel_types": ["petrol"],
+     "opening_hours": null, "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 42, "name": "MOL Nicolina", "brand": "MOL",
+     "location": {"lat": 47.1445, "lon": 27.6014}, "fuel_types": ["petrol", "diesel"],
+     "opening_hours": "Mo-Su 07:00-23:00", "timezone": "Europe/Bucharest"},
+    {"osm_type": "way", "osm_id": 42, "name": "Lukoil Pacurari", "brand": "Lukoil",
+     "location": {"lat": 47.1700, "lon": 27.5700}, "fuel_types": ["diesel"],
+     "opening_hours": "24/7", "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 2001, "name": "Petrom E583 km10", "brand": "Petrom",
+     "location": {"lat": 46.9100, "lon": 27.70657}, "fuel_types": ["petrol", "diesel"],
+     "opening_hours": "24/7", "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 2002, "name": "OMV E583 km20", "brand": "OMV",
+     "location": {"lat": 46.8200, "lon": 27.67372}, "fuel_types": ["petrol", "diesel"],
+     "opening_hours": null, "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 2003, "name": "Rompetrol E583 km25", "brand": "Rompetrol",
+     "location": {"lat": 46.7750, "lon": 27.70131}, "fuel_types": ["diesel"],
+     "opening_hours": "Mo-Sa 06:00-22:00", "timezone": "Europe/Bucharest"},
+    {"osm_type": "node", "osm_id": 2004, "name": "Socar dupa final", "brand": "Socar",
+     "location": {"lat": 46.6800, "lon": 27.7000}, "fuel_types": ["petrol"],
+     "opening_hours": null, "timezone": "Europe/Bucharest"}
+  ],
+  "deletes": []
+}

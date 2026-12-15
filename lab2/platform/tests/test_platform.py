@@ -421,3 +421,69 @@ def test_published_number_schema_matches_contract_shape():
 def test_ready_documents_503():
     responses = make_client().app.openapi()["paths"]["/ready"]["get"]["responses"]
     assert sorted(responses) == ["200", "503"]
+
+
+# --- pool reconnection after an outage (B2 smoke F6) --------------------------------------
+def test_pool_reconnect_retry_is_bounded_to_about_one_second():
+    import frp_platform.db  # noqa: F401 - importing the module applies the policy
+    from psycopg_pool.base import AttemptWithBackoff
+
+    attempt = AttemptWithBackoff(timeout=300)
+    delays = []
+    now = 1000.0
+    for _ in range(10):  # ten failed reconnects in a row: 1, 2, 4 ... 512 s without the fix
+        attempt.update_delay(now)
+        delays.append(attempt.delay)
+        now += attempt.delay
+    assert max(delays) <= 1.0 * (1 + AttemptWithBackoff.DELAY_JITTER), delays
+
+
+# --- published response schemas = contract (Codex review of b167c08, D4) -----------------
+def _common():
+    contract = Path("/contracts/openapi/common.v1.json")
+    if not contract.exists():
+        pytest.skip("contracts are mounted by make unit")
+    return json.loads(contract.read_text())["components"]
+
+
+def test_problem_schema_is_the_contract_problem():
+    from frp_platform.errors import PROBLEM_SCHEMA
+    assert PROBLEM_SCHEMA == _common()["schemas"]["Problem"]
+
+
+def test_problem_codes_per_status_are_the_contract_ones():
+    from frp_platform.errors import PROBLEM_CODES_BY_STATUS
+    want = {}
+    for resp in _common()["responses"].values():
+        schema = resp.get("content", {}).get("application/problem+json", {}).get("schema")
+        if schema:
+            extra = schema["allOf"][1]["properties"]
+            want[extra["status"]["const"]] = extra["code"]["enum"]
+    assert PROBLEM_CODES_BY_STATUS == want
+    app = make_client().app
+
+    @app.get("/v1/doc2", responses=problem_responses(404, 503))
+    def doc2():
+        return {}
+
+    app.openapi_schema = None
+    schema = app.openapi()["paths"]["/v1/doc2"]["get"]["responses"]["404"]["content"][
+        "application/problem+json"]["schema"]
+    assert schema["allOf"][1]["properties"]["code"]["enum"] == want[404]
+
+
+def test_health_and_ready_schemas_are_the_contract_ones():
+    common = _common()["schemas"]
+    paths = make_client().app.openapi()["paths"]
+    health = paths["/health"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert {k: v for k, v in health.items() if k != "description"} == \
+        {k: v for k, v in common["Health"].items() if k != "description"}
+    for code, status in (("200", "ready"), ("503", "not_ready")):
+        ready = paths["/ready"]["get"]["responses"][code]["content"]["application/json"]["schema"]
+        base, extra = ready["allOf"]
+        assert {k: v for k, v in base.items() if k != "description"} == \
+            {k: v for k, v in common["Ready"].items() if k not in ("description",)} | \
+            {"properties": {**common["Ready"]["properties"],
+                            "checks": {k: v for k, v in common["Ready"]["properties"]["checks"].items()
+                                       if k != "description"}}}
+        assert extra == {"properties": {"status": {"const": status}}}
