@@ -16,10 +16,11 @@ import logging
 import os
 import re
 import uuid
+from decimal import Decimal
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Path, Query, Request
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, WithJsonSchema
 from pydantic import field_validator, model_validator
@@ -53,7 +54,7 @@ OsmType = Literal["node", "way", "relation"]
 STATION_ID_RE = re.compile(r"^st-[a-z0-9.-]+$")
 # Same pattern as the contract: four decimal numbers, no exponent, no NaN or Infinity.
 BBOX_RE = re.compile(r"^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$")
-BBOX_MAX_DEG = 2.0
+BBOX_MAX_DEG = Decimal(2)
 LIST_DEFAULT_LIMIT = 100
 CORRIDOR_DEFAULT_LIMIT = 50
 BATCH_MAX_ITEMS = 1000
@@ -163,10 +164,30 @@ class CorridorQuery(BaseModel):
     limit: Annotated[StrictInt, Field(ge=1, le=200)] = CORRIDOR_DEFAULT_LIMIT
 
 
+# PostgreSQL bigint. The schema is written out as in the contract; FastAPI still rounds the
+# integer bound to float in /openapi.json, see _openapi_with_exact_osm_id below.
+OSM_ID_MAX = 2**63 - 1
+OsmId = Annotated[StrictInt, Field(ge=1, le=OSM_ID_MAX),
+                  WithJsonSchema({"type": "integer", "description": "ID объекта OSM.",
+                                  "minimum": 1, "maximum": OSM_ID_MAX})]
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _contract_uuid(value):
+    # Contract Uuid: lowercase, with hyphens. Anything else is a syntax error (400), as before.
+    if not isinstance(value, str) or not UUID_RE.match(value):
+        raise PydanticCustomError("uuid_parsing", "Input should be a lowercase UUID")
+    return uuid.UUID(value)
+
+
+ImportId = Annotated[uuid.UUID, BeforeValidator(_contract_uuid),
+                     WithJsonSchema({"type": "string", "format": "uuid", "pattern": UUID_RE.pattern})]
+
+
 class StationUpsert(BaseModel):
     model_config = ConfigDict(extra="forbid")
     osm_type: OsmType
-    osm_id: Annotated[StrictInt, Field(ge=1, le=2**63 - 1, description="ID объекта OSM.")]
+    osm_id: OsmId
     name: str
     brand: str | None
     location: Point
@@ -187,12 +208,12 @@ class StationUpsert(BaseModel):
 class StationKey(BaseModel):
     model_config = ConfigDict(extra="forbid")
     osm_type: OsmType
-    osm_id: Annotated[StrictInt, Field(ge=1, le=2**63 - 1)]
+    osm_id: OsmId
 
 
 class Batch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    import_id: uuid.UUID
+    import_id: ImportId
     upserts: Annotated[list[StationUpsert], Field(max_length=BATCH_MAX_ITEMS)]
     deletes: Annotated[list[StationKey], Field(max_length=BATCH_MAX_ITEMS)]
 
@@ -213,6 +234,32 @@ class BatchResult(BaseModel):
     updated: int
     unchanged: int
     deleted: int
+
+
+# FastAPI's OpenAPI models store "maximum" as float, which rounds 2**63-1 up to 2**63 even
+# though pydantic emits the exact integer. Put the exact bound back (only integers above
+# 2**53 are affected, i.e. osm_id). make contracts (K4) compares it with the contract.
+_generated_openapi = app.openapi
+
+
+def _openapi_with_exact_osm_id() -> dict:
+    schema = _generated_openapi()
+
+    def fix(node):
+        if isinstance(node, dict):
+            if node.get("type") == "integer" and node.get("maximum") == float(OSM_ID_MAX):
+                node["maximum"] = OSM_ID_MAX
+            for value in node.values():
+                fix(value)
+        elif isinstance(node, list):
+            for value in node:
+                fix(value)
+
+    fix(schema)
+    return schema
+
+
+app.openapi = _openapi_with_exact_osm_id
 
 
 # --- SQL ---------------------------------------------------------------------------------
@@ -248,7 +295,9 @@ def _parse_bbox(raw: str) -> tuple[float, float, float, float]:
         raise ProblemError(400, "bad_request",
                            "bbox — четыре числа через запятую: min_lon,min_lat,max_lon,max_lat.",
                            errors=[{"field": "bbox", "code": "pattern"}])
-    min_lon, min_lat, max_lon, max_lat = (float(v) for v in raw.split(","))
+    # Decimal, not float: in binary floating point 32.2 - 30.2 = 2.0000000000000036, which
+    # rejected a bbox of exactly 2°. The text matches BBOX_RE, so Decimal() cannot fail.
+    min_lon, min_lat, max_lon, max_lat = (Decimal(v) for v in raw.split(","))
     if not (-180 <= min_lon <= 180 and -180 <= max_lon <= 180
             and -90 <= min_lat <= 90 and -90 <= max_lat <= 90):
         raise _problem_422("bbox", "out_of_range", "Координаты bbox вне диапазона WGS 84.")
@@ -257,7 +306,7 @@ def _parse_bbox(raw: str) -> tuple[float, float, float, float]:
                            "bbox перевёрнут: нужен порядок min_lon,min_lat,max_lon,max_lat.")
     if max_lon - min_lon > BBOX_MAX_DEG or max_lat - min_lat > BBOX_MAX_DEG:
         raise _problem_422("bbox", "too_large", "bbox больше 2°×2°. Приблизьте карту.")
-    return min_lon, min_lat, max_lon, max_lat
+    return float(min_lon), float(min_lat), float(max_lon), float(max_lat)
 
 
 def reject_unknown_params(request: Request) -> None:
@@ -327,7 +376,13 @@ def list_stations(
 
 @app.get("/v1/stations/{station_id}", response_model=Station, tags=["catalog"],
          summary="Станция", responses=problem_responses(401, 404, 503))
-def get_station(station_id: str, request: Request, who: Principal = Depends(user_principal)):
+def get_station(request: Request,
+                station_id: Annotated[str, Path(
+                    description="Станция.",
+                    # Documented only: a malformed id is checked below and answers 404, the one
+                    # error the contract lists for this operation (no 400 or 422 here).
+                    json_schema_extra={"pattern": STATION_ID_RE.pattern})],
+                who: Principal = Depends(user_principal)):
     if not STATION_ID_RE.match(station_id):
         raise NOT_FOUND
     row = request.app.state.db.run(lambda conn: conn.execute(
@@ -347,7 +402,12 @@ def corridor(body: CorridorQuery, request: Request, who: Principal = Depends(ser
     params = {"line": json.dumps({"type": "LineString", "coordinates": body.geometry.coordinates}),
               "buffer": float(body.buffer_m), "limit": body.limit}
     sql = (f"SELECT {COLUMNS},"
-           " ST_Length(ST_LineSubstring(l.g, 0, ST_LineLocatePoint(l.g, s.geom))::geography)"
+           # Projection on the spheroid (PostGIS >= 3.4 geography functions). The planar
+           # ST_LineLocatePoint(geometry) finds the nearest point in degrees, and a degree of
+           # longitude at 47° N is 1.47 times shorter than a degree of latitude, so on a
+           # diagonal route it picked the wrong point (651.80 m instead of 354.84 m).
+           " ST_Length(ST_LineSubstring(l.g::geography, 0,"
+           "     ST_LineLocatePoint(l.g::geography, s.geom::geography)))"
            " AS offset_along_route_m,"
            " ST_Distance(s.geom::geography, l.g::geography) AS distance_from_line_m"
            " FROM stations s, (SELECT ST_SetSRID(ST_GeomFromGeoJSON(%(line)s), 4326) AS g) l"

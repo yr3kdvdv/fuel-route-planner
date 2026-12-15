@@ -87,8 +87,11 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "description": "Сеть, точное совпадение без учёта регистра."
           },
           {
             "name": "limit",
@@ -129,7 +132,8 @@
                           "osm_id": {
                             "type": "integer",
                             "description": "ID объекта OSM.",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9223372036854775807
                           },
                           "name": {
                             "type": "string",
@@ -263,7 +267,8 @@
                     "osm_id": {
                       "type": "integer",
                       "description": "ID объекта OSM.",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
                     },
                     "name": {
                       "type": "string",
@@ -377,7 +382,8 @@
                           "osm_id": {
                             "type": "integer",
                             "description": "ID объекта OSM.",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9223372036854775807
                           },
                           "name": {
                             "type": "string",
@@ -609,7 +615,8 @@
                         "osm_id": {
                           "type": "integer",
                           "description": "ID объекта OSM.",
-                          "minimum": 1
+                          "minimum": 1,
+                          "maximum": 9223372036854775807
                         },
                         "name": {
                           "type": "string",
@@ -673,7 +680,8 @@
                         },
                         "osm_id": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 1,
+                          "maximum": 9223372036854775807
                         }
                       },
                       "required": [

@@ -156,6 +156,9 @@ def test_search_needs_a_user_token(catalog, tokens):
     ("unknown field", batch([{**station("node", 9011), "price": 7.5}]), 400, "unknown_field"),
     ("import_id not a uuid", {**batch([station("node", 9012)]), "import_id": "x"}, 400, "bad_request"),
     ("1001 items", batch([station("node", 10000 + i) for i in range(1001)]), 422, "validation_failed"),
+    ("osm_id 2**63 (above bigint)", batch([station("node", 2**63)]), 422, "validation_failed"),
+    ("import_id in upper case (contract pattern)", {**batch([station("node", 9013)]),
+                                                    "import_id": str(uuid.uuid4()).upper()}, 400, "bad_request"),
 ])
 def test_batch_rejects_bad_input_and_writes_nothing(catalog, tokens, contract, name, body, status, code):
     resp = catalog.request("POST", BATCH, token=tokens["import"], body=body)
@@ -195,3 +198,14 @@ def test_batch_callers_come_from_configuration(migrated, jwks_url, tokens):
                              body=batch([station("node", 30002)])).code == "forbidden_role"
     finally:
         other.stop()
+
+
+def test_largest_osm_id_is_stored_exactly(catalog, tokens):
+    """Upper bound of the contract (bigint 2**63-1): stored and returned without rounding."""
+    big = 2**63 - 1
+    assert counts(catalog.request("POST", BATCH, token=tokens["import"],
+                                  body=batch([station("way", big)]))) == (1, 0, 0, 0)
+    got = get(catalog, tokens, f"st-way-{big}")
+    assert (got.status, got.json["osm_id"]) == (200, big)
+    assert counts(catalog.request("POST", BATCH, token=tokens["import"],
+                                  body=batch(deletes=[{"osm_type": "way", "osm_id": big}]))) == (0, 0, 0, 1)
