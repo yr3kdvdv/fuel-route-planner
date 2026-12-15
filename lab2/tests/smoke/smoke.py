@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""B1 smoke: access, isolation and readiness through the real gateway and processes.
+
+Runs on the host with the standard library only (Python 3.9+). Prints statuses and
+anonymised IDs, never tokens or passwords. Exit code 1 if any check fails.
+
+Usage (normally via `make smoke`):
+    python3 lab2/tests/smoke/smoke.py [--skip-db-fault]
+Environment:
+    GATEWAY_URL   default http://localhost:8080
+    COMPOSE       command prefix for docker compose (set by the Makefile)
+    ENV_FILE      default lab2/.env
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+GATEWAY = os.environ.get("GATEWAY_URL", "http://localhost:8080").rstrip("/")
+ENV_FILE = Path(os.environ.get("ENV_FILE", ROOT / "lab2" / ".env"))
+COMPOSE = shlex.split(os.environ.get(
+    "COMPOSE", "docker compose -f lab2/compose.yaml --env-file lab2/.env -p frp"))
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+RESULTS = []  # (id, title, expected, actual, ok)
+
+
+def anon(value: str) -> str:
+    """Stable short alias: never print a raw subject or full resource id."""
+    return "id:" + hashlib.sha256(value.encode()).hexdigest()[:8]
+
+
+def check(cid: str, title: str, expected, actual, ok: bool | None = None) -> bool:
+    ok = (expected == actual) if ok is None else ok
+    RESULTS.append((cid, title, str(expected), str(actual), ok))
+    print(("PASS " if ok else "FAIL ") + f"{cid:<5} {title}: ожидание={expected} факт={actual}",
+          flush=True)
+    return ok
+
+
+def read_env(path: Path) -> dict:
+    env = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            env[key.strip()] = value.strip()
+    return env
+
+
+def http(method: str, path: str, token: str | None = None, body=None, headers=None,
+         raw: bytes | None = None, base: str = GATEWAY):
+    req_headers = {"Accept": "application/json"}
+    if token:
+        req_headers["Authorization"] = "Bearer " + token
+    data = raw
+    if body is not None:
+        data = json.dumps(body).encode()
+        req_headers["Content-Type"] = "application/json"
+    elif raw is not None:
+        req_headers["Content-Type"] = "application/json"
+    req_headers.update(headers or {})
+    req = urllib.request.Request(base + path, data=data, method=method, headers=req_headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status, hdrs, payload = resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as err:
+        status, hdrs, payload = err.code, dict(err.headers), err.read()
+    try:
+        parsed = json.loads(payload) if payload else None
+    except ValueError:
+        parsed = payload.decode(errors="replace")
+    hdrs = {k.lower(): v for k, v in hdrs.items()}
+    return status, hdrs, parsed
+
+
+# Runs inside a container of the compose network. The request travels via stdin, so
+# tokens never appear in process arguments on the host.
+IN_NET = r'''
+import json, sys, urllib.request, urllib.error
+r = json.load(sys.stdin)
+data = json.dumps(r["body"]).encode() if r.get("body") is not None else None
+h = dict(r.get("headers") or {})
+if data is not None:
+    h["Content-Type"] = "application/json"
+req = urllib.request.Request(r["url"], data=data, method=r["method"], headers=h)
+try:
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        out = {"status": resp.status, "body": resp.read().decode()}
+except urllib.error.HTTPError as e:
+    out = {"status": e.code, "body": e.read().decode()}
+except Exception as e:
+    out = {"status": 0, "body": type(e).__name__}
+print(json.dumps(out))
+'''
+
+
+def compose(*args: str, stdin: str | None = None, check_rc: bool = False):
+    proc = subprocess.run(COMPOSE + list(args), input=stdin, capture_output=True, text=True,
+                          cwd=ROOT)
+    if check_rc and proc.returncode != 0:
+        raise RuntimeError(f"compose {' '.join(args)} failed: {proc.stderr.strip()[:300]}")
+    return proc
+
+
+def in_net(container: str, method: str, url: str, headers=None, body=None):
+    proc = compose("exec", "-T", container, "python", "-c", IN_NET,
+                   stdin=json.dumps({"method": method, "url": url, "headers": headers,
+                                     "body": body}))
+    if proc.returncode != 0:
+        return 0, proc.stderr.strip()[-200:]
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    try:
+        return out["status"], json.loads(out["body"]) if out["body"] else None
+    except ValueError:
+        return out["status"], out["body"]
+
+
+def code_of(body) -> str | None:
+    return body.get("code") if isinstance(body, dict) else None
+
+
+def wait_for(predicate, timeout_s: float, step_s: float = 0.5):
+    start = time.monotonic()
+    while time.monotonic() - start < timeout_s:
+        if predicate():
+            return time.monotonic() - start
+        time.sleep(step_s)
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--skip-db-fault", action="store_true",
+                        help="не останавливать PostgreSQL (для быстрого прогона)")
+    args = parser.parse_args()
+    env = read_env(ENV_FILE)
+    users = dict(item.split(":", 1) for item in env["AUTH_TEST_USERS"].split(","))
+    (name_a, pass_a), (name_b, pass_b) = list(users.items())[:2]
+    t0 = time.monotonic()
+    new_tokens = []
+
+    # --- gateway and login ----------------------------------------------------------
+    status, _, body = http("GET", "/health")
+    check("G1", "шлюз /health", 200, status)
+
+    status, _, body = http("POST", "/v1/auth/token", body={"username": name_a, "password": "wrong"})
+    check("A1", "вход с неверным паролем", 401, status)
+    status, _, tok_a = http("POST", "/v1/auth/token", body={"username": name_a, "password": pass_a})
+    check("A2", "вход пользователя A", 200, status)
+    status, _, tok_b = http("POST", "/v1/auth/token", body={"username": name_b, "password": pass_b})
+    check("A3", "вход пользователя B", 200, status)
+    token_a, token_b = tok_a["access_token"], tok_b["access_token"]
+    sub_a = json.loads(_b64(token_a.split(".")[1]))["sub"]
+    print(f"      пользователь A={anon(sub_a)}  пользователь B="
+          f"{anon(json.loads(_b64(token_b.split('.')[1]))['sub'])}")
+
+    # --- the real stored resource ---------------------------------------------------
+    rid = str(uuid.uuid4())
+    vehicle = {"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": 7,
+               "label": "smoke B1"}
+    status, hdrs, created = http("POST", "/v1/vehicles", token_a, vehicle,
+                                 headers={"X-Request-ID": rid})
+    check("R1", "A создаёт профиль авто", 201, status)
+    check("R2", "X-Request-ID вернулся тем же", True, hdrs.get("x-request-id") == rid)
+    vid = created["vehicle_id"]
+    print(f"      vehicle_id={anon(vid)} source={created.get('source')}")
+    path = "/v1/vehicles/" + vid
+
+    status, _, got = http("GET", path, token_a)
+    check("R3", "владелец читает свой профиль", 200, status)
+    check("R4", "сохранённые поля совпадают", True,
+          got == created and got["tank_l"] == 50 and got["consumption_l_per_100km"] == 7)
+
+    # --- access -------------------------------------------------------------------------
+    status, hdrs, body = http("GET", path)
+    check("D1", "без токена", "401 token_missing", f"{status} {code_of(body)}")
+    check("D2", "401 с WWW-Authenticate и request_id", True,
+          hdrs.get("www-authenticate", "").startswith("Bearer")
+          and bool(UUID_RE.match(str(body.get("request_id") if isinstance(body, dict) else ""))))
+    status, _, body = http("GET", path, "not.a.jwt")
+    check("D3", "мусорный токен", "401 token_invalid", f"{status} {code_of(body)}")
+    forged = token_a.rsplit(".", 1)[0] + ".AAAA"
+    status, _, body = http("GET", path, forged)
+    check("D4", "токен с подменённой подписью", 401, status)
+
+    status, _, foreign = http("GET", path, token_b)
+    check("D5", "B читает профиль A", "404 vehicle_not_found", f"{status} {code_of(foreign)}")
+    status, _, missing = http("GET", "/v1/vehicles/" + str(uuid.uuid4()), token_b)
+    strip = lambda b: {k: v for k, v in b.items() if k not in ("request_id", "instance")}
+    check("D6", "чужой и несуществующий 404 неразличимы", True,
+          status == 404 and strip(foreign) == strip(missing))
+
+    # --- owner spoofing -------------------------------------------------------------
+    status, _, body = http("POST", "/v1/vehicles", token_b, dict(vehicle, owner_id=sub_a))
+    check("S1", "B передаёт owner_id в теле", "400 owner_id_forbidden",
+          f"{status} {code_of(body)}")
+    status, _, body = http("GET", path, token_b, headers={"X-On-Behalf-Of": sub_a})
+    check("S2", "B через шлюз с X-On-Behalf-Of=A", 404, status)
+    status, body = in_net("auth", "GET", "http://vehicle:8004" + path,
+                          {"Authorization": "Bearer " + token_b, "X-On-Behalf-Of": sub_a})
+    check("S3", "B напрямую в vehicle с X-On-Behalf-Of=A (минуя шлюз)", 404, status)
+    status, _, body = http("POST", "/v1/vehicles", token_b, vehicle,
+                           headers={"X-On-Behalf-Of": sub_a})
+    vid_b = body.get("vehicle_id") if isinstance(body, dict) else None
+    status_a, _, _ = http("GET", "/v1/vehicles/" + str(vid_b), token_a)
+    status_b, _, _ = http("GET", "/v1/vehicles/" + str(vid_b), token_b)
+    check("S4", "профиль B с X-On-Behalf-Of=A принадлежит B (A/B)", "404/200",
+          f"{status_a}/{status_b}")
+
+    # --- internal API is not reachable from outside ---------------------------------
+    for cid, p in (("I1", "/internal/v1/stations/batch"), ("I2", "/ready"),
+                   ("I3", "/.well-known/jwks.json"), ("I4", "/internal/v1/auth/verify")):
+        status, _, _ = http("GET", p, token_a)
+        check(cid, f"шлюз не публикует {p}", 404, status)
+    for cid, p in (("I9a", "/v1/vehicles/../../ready"), ("I9b", "/v1/vehicles/..%2F..%2Fready"),
+                   ("I9c", "/v1/vehicles/%2e%2e/%2e%2e/internal/v1/auth/verify")):
+        status, _, body = http("GET", p, token_a)
+        check(cid, f"обход пути {p}", "404 без /ready",
+              f"{status} {'без /ready' if 'checks' not in json.dumps(body) else 'ОТКРЫТ /ready'}")
+    try:
+        socket.create_connection(("127.0.0.1", 8004), timeout=1).close()
+        exposed = True
+    except OSError:
+        exposed = False
+    check("I5", "порт vehicle 8004 закрыт на хосте", False, exposed)
+
+    proc = compose("exec", "-T", "auth", "python", "-c",
+                   "import os,json,urllib.request as u;"
+                   "cid,sec=os.environ['AUTH_SERVICE_CLIENTS'].split(',')[0].rsplit(':',1);"
+                   "r=u.Request('http://127.0.0.1:8000/internal/v1/auth/service-token',"
+                   "data=json.dumps({'client_id':cid,'client_secret':sec}).encode(),"
+                   "headers={'Content-Type':'application/json'});"
+                   "print(json.load(u.urlopen(r))['access_token'])")
+    svc_token = proc.stdout.strip()
+    check("I6", "сервисный токен получен во внутренней сети", True, svc_token.count(".") == 2)
+    status, _, body = http("GET", path, svc_token)
+    check("I7", "сервисный токен снаружи через шлюз", 401, status)
+    status, body = in_net("auth", "GET", "http://vehicle:8004" + path,
+                          {"Authorization": "Bearer " + svc_token, "X-On-Behalf-Of": sub_a})
+    check("I8", "GET /v1/vehicles сервисным токеном напрямую закрыт", 401, status)
+
+    # --- input errors -----------------------------------------------------------------
+    status, _, body = http("POST", "/v1/vehicles", token_a, dict(vehicle, tank_l=0))
+    check("E1", "tank_l=0", "422 validation_failed", f"{status} {code_of(body)}")
+    status, _, body = http("POST", "/v1/vehicles", token_a,
+                           dict(vehicle, consumption_l_per_100km=-1))
+    check("E2", "расход -1", "422 validation_failed", f"{status} {code_of(body)}")
+    status, _, body = http("POST", "/v1/vehicles", token_a, raw=b"{not json")
+    check("E3", "тело не JSON", "400 bad_request", f"{status} {code_of(body)}")
+    status, _, body = http("POST", "/v1/vehicles", token_a, dict(vehicle, colour="red"))
+    check("E4", "неизвестное поле", "400 unknown_field", f"{status} {code_of(body)}")
+    status, _, body = http("POST", "/v1/vehicles", token_a, {"tank_l": "много"})
+    check("E5", "неверный тип поля", "400 bad_request", f"{status} {code_of(body)}")
+    status, _, body = http("GET", "/v1/vehicles/not-a-uuid", token_a)
+    check("E6", "некорректный id", "404 vehicle_not_found", f"{status} {code_of(body)}")
+    leaked = any(word in json.dumps(body) for word in ("Traceback", "psycopg", "postgres:"))
+    check("E7", "в ответе нет stack trace и адресов", False, leaked)
+
+    # --- database isolation -----------------------------------------------------------
+    proc = compose("exec", "-T", "vehicle", "python", "-c",
+                   "import os,psycopg\n"
+                   "from psycopg.conninfo import conninfo_to_dict, make_conninfo\n"
+                   "d=conninfo_to_dict(os.environ['DATABASE_URL']);d['dbname']='trip_db'\n"
+                   "try:\n psycopg.connect(make_conninfo(**d),connect_timeout=3);print('CONNECTED')\n"
+                   "except psycopg.OperationalError as e:\n"
+                   " print('DENIED' if 'permission denied for database' in str(e) else 'OTHER')")
+    check("B1", "vehicle_svc подключается к trip_db", "DENIED", proc.stdout.strip())
+    proc = compose("exec", "-T", "postgres", "sh", "-c",
+                   'PGPASSWORD="$TRIP_DB_PASSWORD" psql -h 127.0.0.1 -U trip_svc -d vehicle_db '
+                   '-tAc "select count(*) from vehicles" 2>&1 | head -1')
+    check("B2", "trip_svc читает vehicles из vehicle_db", True,
+          "permission denied for database" in proc.stdout, ok=None)
+    proc = compose("exec", "-T", "postgres", "sh", "-c",
+                   'psql -U "$POSTGRES_USER" -d postgres -tAc "select string_agg(r||'
+                   "'>'||d, ' ' order by r, d) from (select rolname r, datname d from pg_roles,"
+                   " pg_database where rolname like '%\\_svc' and not datistemplate and"
+                   " has_database_privilege(rolname, datname, 'CONNECT')) x\"")
+    check("B3", "CONNECT роли только к своей БД",
+          "catalog_svc>catalog_db import_svc>import_db planner_svc>planner_db "
+          "trip_svc>trip_db vehicle_svc>vehicle_db", proc.stdout.strip())
+
+    # --- readiness under database loss ----------------------------------------------------
+    ready = lambda: in_net("vehicle", "GET", "http://127.0.0.1:8004/ready")
+    status, body = ready()
+    check("H1", "vehicle /ready до сбоя", "200 up",
+          f"{status} {(body or {}).get('checks', {}).get('database')}")
+    status, body = in_net("vehicle", "GET", "http://127.0.0.1:8004/health")
+    check("H2", "vehicle /health", 200, status)
+    if not args.skip_db_fault:
+        t_stop = time.monotonic()
+        compose("stop", "postgres", check_rc=True)
+        stop_s = time.monotonic() - t_stop
+        to_down = wait_for(lambda: ready()[0] == 503, 30)
+        status, body = ready()
+        check("F1", "после остановки БД /ready", "503 down",
+              f"{status} {(body or {}).get('checks', {}).get('database')}")
+        status, body = in_net("vehicle", "GET", "http://127.0.0.1:8004/health")
+        check("F2", "процесс жив: /health", 200, status)
+        status, hdrs, body = http("GET", path, token_a)
+        check("F3", "GET профиля без БД", "503 database_unavailable", f"{status} {code_of(body)}")
+        check("F4", "в 503 нет деталей подключения", False,
+              any(w in json.dumps(body) for w in ("psycopg", "5432", "vehicle_svc", "Traceback")))
+        t_start = time.monotonic()
+        compose("start", "postgres", check_rc=True)
+        to_ready = wait_for(lambda: ready()[0] == 200, 60)
+        check("F5", "после старта БД /ready снова 200", True, to_ready is not None)
+        status, _, again = http("GET", path, token_a)
+        check("F6", "повтор GET после восстановления", "200 same",
+              f"{status} {'same' if again == created else 'different'}")
+        print(f"      замеры: compose stop postgres {stop_s:.1f} с; /ready→503 через "
+              f"{to_down if to_down is None else round(to_down, 1)} с; start→/ready 200 через "
+              f"{to_ready if to_ready is None else round(to_ready, 1)} с")
+
+        # --- access component outage and key rotation ---------------------------------
+        compose("stop", "auth", check_rc=True)
+        status, hdrs, body = http("GET", path, token_a)
+        check("K1", "auth остановлен: шлюз отвечает", "503 not_ready", f"{status} {code_of(body)}")
+        compose("start", "auth", check_rc=True)
+        to_auth = wait_for(lambda: http("POST", "/v1/auth/token", body={
+            "username": name_a, "password": pass_a})[0] == 200, 60)
+        status, _, body = http("GET", path, token_a)
+        check("K2", "старый токен после перезапуска auth (новый ключ)", "401 token_invalid",
+              f"{status} {code_of(body)}")
+        status, _, fresh = http("POST", "/v1/auth/token", body={"username": name_a,
+                                                                 "password": pass_a})
+        new_tokens.append(fresh["access_token"])
+        status, _, again = http("GET", path, fresh["access_token"])
+        check("K3", "новый токен: vehicle сам обновил JWKS", "200 same",
+              f"{status} {'same' if again == created else 'different'}")
+        print(f"      замеры: auth start→выдача токена через "
+              f"{to_auth if to_auth is None else round(to_auth, 1)} с")
+
+    # --- logs: required fields, request_id trace, no secrets ------------------------------
+    parsed, not_json, nginx_errors = [], 0, 0
+    for svc in ("vehicle", "auth", "gateway"):
+        for line in compose("logs", "--no-color", "--no-log-prefix", svc).stdout.splitlines():
+            try:
+                parsed.append(json.loads(line))
+            except ValueError:
+                # nginx cannot write its error_log as JSON: "YYYY/MM/DD hh:mm:ss [level] ..."
+                if svc == "gateway" and re.match(r"^\d{4}/\d\d/\d\d \S+ \[\w+\]", line):
+                    nginx_errors += 1
+                else:
+                    not_json += 1
+    fields_ok = bool(parsed) and all(
+        all(k in rec for k in ("timestamp", "service", "level", "request_id", "message"))
+        for rec in parsed)
+    check("L1", f"vehicle/auth и access-лог шлюза — JSON с 5 полями ({len(parsed)} строк)",
+          "0 не-JSON, поля есть", f"{not_json} не-JSON, поля {'есть' if fields_ok else 'нет'}")
+    print(f"      error_log nginx (не JSON, формат nginx): {nginx_errors} строк, проверены в L4")
+    traced = sorted({r["service"] for r in parsed if r.get("request_id") == rid})
+    check("L2", "request_id A1 виден в шлюзе, auth и vehicle", "auth,gateway,vehicle",
+          ",".join(traced))
+    check("L3", "owner_mismatch записан в лог vehicle", True,
+          any(r.get("message") == "owner_mismatch" for r in parsed))
+    secrets = new_tokens + [token_a, token_b, svc_token, pass_a, pass_b, "Bearer ey", env["POSTGRES_PASSWORD"],
+               env["VEHICLE_DB_PASSWORD"]]
+    all_logs = compose("logs", "--no-color").stdout
+    check("L4", "в логах нет токенов и паролей", False, any(s and s in all_logs for s in secrets))
+
+    failed = [r for r in RESULTS if not r[4]]
+    print(f"\nИтог: {len(RESULTS) - len(failed)}/{len(RESULTS)} PASS за "
+          f"{time.monotonic() - t0:.1f} с")
+    return 1 if failed else 0
+
+
+def _b64(segment: str) -> bytes:
+    import base64
+    return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

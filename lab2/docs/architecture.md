@@ -394,7 +394,7 @@ sequenceDiagram
 
 ### 8.1 Хранение (к ADR 0001)
 
-- **Оценка памяти, не замер.** Экземпляр PostgreSQL с `shared_buffers=128MB` под учебной нагрузкой занимает порядка 100–200 МиБ. Пять экземпляров — около 0.5–1.0 ГиБ, один общий с `shared_buffers=256MB` — около 0.3–0.4 ГиБ. Заменить фактическим `docker stats` в B1. Главный потребитель памяти, вероятно, OSRM.
+- **Оценка памяти, не замер.** Экземпляр PostgreSQL с `shared_buffers=128MB` под учебной нагрузкой занимает порядка 100–200 МиБ. Пять экземпляров — около 0.5–1.0 ГиБ, один общий с `shared_buffers=256MB` — около 0.3–0.4 ГиБ. Главный потребитель памяти, вероятно, OSRM. **Замер B1** (`docker stats`, простой, Mac mini M4): один общий сервер с `shared_buffers=128MB` и пятью пустыми БД — 25 МиБ; вся платформа B1 (postgres, rabbitmq, auth, vehicle, шлюз) — около 220 МиБ. Под нагрузкой и с данными каталога число вырастет, повторить замер в B2 и B8 ([infra/README.md](../infra/README.md)).
 - **Роли.** `REVOKE CONNECT ON DATABASE … FROM PUBLIC`, `GRANT CONNECT` своей роли. PostGIS создаётся только в `catalog_db`. SELECT по таблице другой БД из своего подключения в PostgreSQL невозможен, поэтому B1 проверяет отказ CONNECT: `psql "dbname=trip_db user=planner_svc"` → `FATAL: permission denied for database "trip_db"`, `DETAIL: User does not have CONNECT privilege.` Внутри своей БД у чужих ролей нет прав (`\dp`, `information_schema.table_privileges`).
 - **Общий отказ.** trip_db и planner_db падают вместе, сторож тоже ждёт восстановления. После него выигрывает первый условный UPDATE: PlanReady или сторож. Водитель до восстановления видит 503 на `GET /v1/trips/{id}`.
 
