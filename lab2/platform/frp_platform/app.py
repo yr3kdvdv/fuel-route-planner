@@ -19,6 +19,7 @@ from .errors import PROBLEM_SCHEMA, ProblemError, classify_validation, problem_r
 from .logs import request_id_var, setup_logging
 
 UUID_LOWER = "0123456789abcdef-"
+BUSINESS_SERVICES = ("import", "catalog", "routing", "vehicle", "planner", "trip")
 
 
 def _valid_request_id(value: str | None) -> bool:
@@ -124,21 +125,35 @@ def create_app(settings: Settings, *, title: str, version: str = "1.0.0",
 
     app.openapi = openapi_schema
 
-    @app.get("/health", tags=["service"], summary="Процесс жив")
+    # Health and Ready as in lab2/contracts/openapi/common.v1.json (make unit compares them).
+    # The service enum lists the six business services; auth, outside the six, gets a string.
+    service_schema = ({"enum": list(BUSINESS_SERVICES)} if settings.service_name in BUSINESS_SERVICES
+                      else {"type": "string"})
+    health_body = {"type": "object", "additionalProperties": False,
+                   "properties": {"status": {"const": "ok"}, "service": service_schema},
+                   "required": ["status", "service"],
+                   "description": "Процесс жив; зависимости не проверяются."}
+    ready_body = {"type": "object", "additionalProperties": False,
+                  "properties": {"status": {"enum": ["ready", "not_ready"]},
+                                 "service": service_schema,
+                                 "checks": {"type": "object",
+                                            "additionalProperties": {"enum": ["up", "down"]}}},
+                  "required": ["status", "service", "checks"]}
+
+    def ready_as(status: str) -> dict:
+        return {"allOf": [ready_body, {"properties": {"status": {"const": status}}}]}
+
+    @app.get("/health", tags=["service"], summary="Процесс жив",
+             responses={200: {"description": "Жив.",
+                              "content": {"application/json": {"schema": health_body}}}})
     def health():
         return {"status": "ok", "service": settings.service_name}
 
-    ready_body = {"type": "object", "required": ["status", "service", "checks"],
-                  "properties": {"status": {"enum": ["ready", "not_ready"]},
-                                 "service": {"type": "string"},
-                                 "checks": {"type": "object",
-                                            "additionalProperties": {"enum": ["up", "down"]}}}}
-
     @app.get("/ready", tags=["service"], summary="Обязательные зависимости доступны",
              responses={200: {"description": "Готов.",
-                              "content": {"application/json": {"schema": ready_body}}},
+                              "content": {"application/json": {"schema": ready_as("ready")}}},
                         503: {"description": "Не готов: обязательная зависимость down.",
-                              "content": {"application/json": {"schema": ready_body}}}})
+                              "content": {"application/json": {"schema": ready_as("not_ready")}}}})
     def ready():
         checks: dict[str, str] = {}
         if database:
