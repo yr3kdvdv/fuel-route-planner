@@ -104,33 +104,66 @@ class Point(BaseModel):
     lon: number(ge=-180, le=180, description="Долгота WGS 84, градусы.")
 
 
+# PostgreSQL bigint. The schema is written out as in the contract; FastAPI still rounds the
+# integer bound to float in /openapi.json, see _openapi_with_exact_osm_id below.
+OSM_ID_MAX = 2**63 - 1
+OsmId = Annotated[StrictInt, Field(ge=1, le=OSM_ID_MAX),
+                  WithJsonSchema({"type": "integer", "description": "ID объекта OSM.",
+                                  "minimum": 1, "maximum": OSM_ID_MAX})]
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _contract_uuid(value):
+    # Contract Uuid: lowercase, with hyphens. Anything else is a syntax error (400), as before.
+    if not isinstance(value, str) or not UUID_RE.match(value):
+        raise PydanticCustomError("uuid_parsing", "Input should be a lowercase UUID")
+    return uuid.UUID(value)
+
+
+ImportId = Annotated[uuid.UUID, BeforeValidator(_contract_uuid),
+                     WithJsonSchema({"type": "string", "format": "uuid", "pattern": UUID_RE.pattern})]
+
+
+# Response models carry the contract's constraints, so /openapi.json publishes them and
+# FastAPI checks every answer against them (make contracts K4 compares with the contract).
+def _no_default(schema: dict) -> None:
+    schema.pop("default", None)
+
+
 class Station(BaseModel):
-    station_id: str
+    model_config = ConfigDict(extra="forbid")
+    station_id: Annotated[str, Field(pattern=STATION_ID_RE.pattern,
+                                     description="Идентификатор станции каталога.")]
     osm_type: OsmType
-    osm_id: int
-    name: str
-    brand: str | None
+    osm_id: OsmId
+    name: str = Field(description="Название.")
+    brand: str | None = Field(description="Сеть.")
     location: Point
-    fuel_types: list[FuelType]
+    fuel_types: Annotated[list[FuelType], Field(min_length=1)]
     opening_hours: str | None = Field(description="Строка OSM opening_hours или null (график неизвестен).")
-    timezone: str
+    timezone: Annotated[str, Field(min_length=1, description="IANA-зона станции.")]
 
 
-class RadiusStation(Station):
-    distance_m: float = Field(description="Метры по прямой от точки запроса (не по дорогам).")
+class ListStation(Station):
+    # Present only in the radius mode: unset in bbox mode and dropped by
+    # response_model_exclude_unset, so the published type stays "number", not nullable.
+    distance_m: Annotated[float, Field(ge=0, json_schema_extra=_no_default,
+                                       description="Метры по прямой от точки запроса (не по дорогам).")] = None
 
 
 class StationList(BaseModel):
-    stations: list[RadiusStation | Station]
+    model_config = ConfigDict(extra="forbid")
+    stations: list[ListStation]
     truncated: bool
 
 
 class CorridorStation(Station):
-    offset_along_route_m: float = Field(description="Метры вдоль маршрута до проекции станции.")
-    distance_from_line_m: float = Field(description="Метры по прямой до линии маршрута. Не достижимость.")
+    offset_along_route_m: Annotated[float, Field(ge=0, description="Метры вдоль маршрута до проекции станции.")]
+    distance_from_line_m: Annotated[float, Field(ge=0, description="Метры по прямой до линии маршрута. Не достижимость.")]
 
 
 class CorridorList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     stations: list[CorridorStation]
 
 
@@ -162,26 +195,6 @@ class CorridorQuery(BaseModel):
     buffer_m: json_number(ge=1, le=10000, description="Метры.")
     fuel_type: FuelType | None = None
     limit: Annotated[StrictInt, Field(ge=1, le=200)] = CORRIDOR_DEFAULT_LIMIT
-
-
-# PostgreSQL bigint. The schema is written out as in the contract; FastAPI still rounds the
-# integer bound to float in /openapi.json, see _openapi_with_exact_osm_id below.
-OSM_ID_MAX = 2**63 - 1
-OsmId = Annotated[StrictInt, Field(ge=1, le=OSM_ID_MAX),
-                  WithJsonSchema({"type": "integer", "description": "ID объекта OSM.",
-                                  "minimum": 1, "maximum": OSM_ID_MAX})]
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-
-
-def _contract_uuid(value):
-    # Contract Uuid: lowercase, with hyphens. Anything else is a syntax error (400), as before.
-    if not isinstance(value, str) or not UUID_RE.match(value):
-        raise PydanticCustomError("uuid_parsing", "Input should be a lowercase UUID")
-    return uuid.UUID(value)
-
-
-ImportId = Annotated[uuid.UUID, BeforeValidator(_contract_uuid),
-                     WithJsonSchema({"type": "string", "format": "uuid", "pattern": UUID_RE.pattern})]
 
 
 class StationUpsert(BaseModel):
@@ -230,10 +243,11 @@ class Batch(BaseModel):
 
 
 class BatchResult(BaseModel):
-    created: int
-    updated: int
-    unchanged: int
-    deleted: int
+    model_config = ConfigDict(extra="forbid")
+    created: Annotated[int, Field(ge=0)]
+    updated: Annotated[int, Field(ge=0)]
+    unchanged: Annotated[int, Field(ge=0)]
+    deleted: Annotated[int, Field(ge=0)]
 
 
 # FastAPI's OpenAPI models store "maximum" as float, which rounds 2**63-1 up to 2**63 even

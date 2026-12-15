@@ -34,7 +34,7 @@ FAILED: list[str] = []
 
 def report(cid: str, title: str, problems: list[str]) -> None:
     print(("PASS " if not problems else "FAIL ") + f"{cid} {title}", flush=True)
-    for p in problems[:20]:
+    for p in problems[:200]:
         print("       - " + p)
     if problems:
         FAILED.append(cid)
@@ -169,7 +169,9 @@ def constraints(schema, base: str, docs: dict, path: str = "$", out=None) -> dic
     schema, base = _deref(schema, base, docs)
     if not isinstance(schema, dict):
         return out
-    for key in ("anyOf", "oneOf", "allOf"):
+    for branch in schema.get("allOf", []):  # every allOf branch applies at the same place
+        constraints(branch, base, docs, path, out)
+    for key in ("anyOf", "oneOf"):
         if key in schema:
             branches = [b for b in schema[key] if _deref(b, base, docs)[0] != {"type": "null"}]
             if len(branches) == 1:
@@ -240,6 +242,14 @@ def k4() -> None:
         elif c_body is not None:
             problems += diff_constraints(f"{name} body", constraints(c_body, "catalog.v1.json", docs),
                                          constraints(l_body, "", live_docs))
+        for code in sorted(set(c_op["responses"]) & set(l_op["responses"])):
+            c_resp, c_base = _deref(c_op["responses"][code], "catalog.v1.json", docs)
+            l_resp, _ = _deref(l_op["responses"][code], "", live_docs)
+            for media in sorted(set(c_resp.get("content", {})) & set(l_resp.get("content", {}))):
+                problems += diff_constraints(
+                    f"{name} {code} response",
+                    constraints(c_resp["content"][media].get("schema", {}), c_base, docs),
+                    constraints(l_resp["content"][media].get("schema", {}), "", live_docs))
         if _params(c_op, "catalog.v1.json", docs) != _params(l_op, "", {"": live}):
             problems.append(f"{name}: parameters contract={sorted(_params(c_op, 'catalog.v1.json', docs))}"
                             f" code={sorted(_params(l_op, '', {'': live}))}")
