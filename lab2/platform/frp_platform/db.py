@@ -10,14 +10,19 @@ would block forever (Codex review of 53e3288: /ready hung > 10 s).
   ``query_timeout_s``. On expiry the caller gets 503 database_unavailable at once; the
   abandoned worker rolls back instead of committing when the server wakes up, so a client
   that saw 503 never gets a hidden write.
-* ``ping()``: readiness probe on a fresh connection (not the request pool), at most one
-  probe in flight, answer within ``timeout_s``.
+* ``ping()``: readiness probe on a fresh connection (not the request pool). Concurrent
+  callers share the result of the probe in flight and wait for it at most ``timeout_s``;
+  a healthy DB gives every caller True (Codex review of bdbfd11: the second of two
+  simultaneous /ready calls answered "down"). A probe older than ``timeout_s`` that is
+  still stuck is no longer shared: the next caller starts a fresh one, so one probe lost
+  in a network black hole cannot keep the service "not ready" after the DB is back.
 """
 from __future__ import annotations
 
 import logging
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Callable, TypeVar
 
@@ -54,8 +59,12 @@ class Database:
             check=ConnectionPool.check_connection, kwargs=self.connect_kwargs)
         # One worker per pool connection: a frozen DB can block at most max_size workers.
         self._workers = ThreadPoolExecutor(max_workers=max_size, thread_name_prefix="db")
-        self._probe = ThreadPoolExecutor(max_workers=1, thread_name_prefix="db-ready")
-        self._probe_busy = threading.Lock()
+        # At most 3 probe threads can be stuck at once; callers never wait longer than
+        # timeout_s, even when all three are stuck.
+        self._probe = ThreadPoolExecutor(max_workers=3, thread_name_prefix="db-ready")
+        self._probe_lock = threading.Lock()
+        self._inflight: Future | None = None
+        self._inflight_started = 0.0
 
     def open(self) -> None:
         self.pool.open(wait=False)
@@ -90,21 +99,23 @@ class Database:
             raise _unavailable()
 
     def _probe_once(self) -> None:
-        try:
-            with psycopg.connect(self.url, **self.connect_kwargs) as conn:
-                conn.execute("SELECT 1")
-        finally:
-            self._probe_busy.release()
+        with psycopg.connect(self.url, **self.connect_kwargs) as conn:
+            conn.execute("SELECT 1")
+
+    def _shared_probe(self) -> Future:
+        with self._probe_lock:
+            now = time.monotonic()
+            fut = self._inflight
+            if fut is None or fut.done() or now - self._inflight_started > self.timeout_s:
+                fut = self._probe.submit(self._probe_once)
+                self._inflight, self._inflight_started = fut, now
+            return fut
 
     def ping(self) -> bool:
         """True if a fresh connection answers SELECT 1 within timeout_s. Never raises."""
-        if not self._probe_busy.acquire(blocking=False):
-            log.warning("ready_check_failed", extra={"error_type": "ProbeStillRunning"})
-            return False
         try:
-            future = self._probe.submit(self._probe_once)
+            future = self._shared_probe()
         except RuntimeError:  # executor shut down
-            self._probe_busy.release()
             return False
         try:
             future.result(timeout=self.timeout_s)

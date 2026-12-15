@@ -198,7 +198,7 @@ from pathlib import Path
 
 from frp_platform import db as dbmod
 from frp_platform.errors import problem_responses
-from frp_platform.types import JsonNumber
+from frp_platform.types import json_number
 from pydantic import BaseModel, Field, ValidationError
 from typing import Annotated
 
@@ -255,10 +255,15 @@ def test_run_commits_in_time():
     assert d.pool.log == ["commit"]
 
 
-def test_ping_is_bounded_and_single_flight(monkeypatch):
+def test_ping_is_bounded_and_shares_a_stuck_probe(monkeypatch):
+    # Changed after the Codex review of bdbfd11: a busy probe is no longer an instant
+    # False (that made a healthy DB look "down" to the second of two callers). A caller
+    # joins the probe in flight and waits at most timeout_s; no new probe while it is young.
     release = threading.Event()
+    calls = []
 
     def frozen_connect(*args, **kwargs):
+        calls.append(1)
         release.wait(5)
         raise OSError("server woke up too late")
 
@@ -267,14 +272,16 @@ def test_ping_is_bounded_and_single_flight(monkeypatch):
     started = time.monotonic()
     assert d.ping() is False
     assert time.monotonic() - started < 1.0
+    d._inflight_started = time.monotonic()  # pretend the stuck probe has just started
     started = time.monotonic()
-    assert d.ping() is False  # previous probe still stuck: answer at once, no new thread
-    assert time.monotonic() - started < 0.1
+    assert d.ping() is False                # joins it: bounded wait, still False
+    assert time.monotonic() - started < 1.0
+    assert len(calls) == 1                  # no second probe while the first is young
     release.set()
 
 
 class _Body(BaseModel):
-    tank_l: Annotated[JsonNumber, Field(gt=0, le=500)]
+    tank_l: json_number(gt=0, le=500)
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -321,3 +328,96 @@ def test_every_platform_code_is_in_the_contract():
             "unknown_field", "owner_id_forbidden", "validation_failed", "on_behalf_not_allowed",
             "vehicle_not_found"}
     assert used - enum == set()
+
+
+# --- regressions from the Codex review of bdbfd11 ---------------------------------------
+def _concurrent_pings(d, n=2):
+    barrier = threading.Barrier(n)
+    results = [None] * n
+
+    def one(i):
+        barrier.wait()
+        started = time.monotonic()
+        results[i] = (d.ping(), time.monotonic() - started)
+
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    return results
+
+
+class _Conn:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql):
+        return None
+
+
+def test_concurrent_ready_on_healthy_db_all_true(monkeypatch):
+    calls = []
+
+    def slow_ok(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.1)  # a real connect takes a few ms; widen the overlap window
+        return _Conn()
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", slow_ok)
+    d = _db(timeout=1.0)
+    for _ in range(5):
+        assert [ok for ok, _ in _concurrent_pings(d)] == [True, True]
+    assert len(calls) <= 10  # shared: usually one probe per pair
+
+
+def test_concurrent_ready_on_frozen_db_all_false_and_bounded(monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def frozen(*args, **kwargs):
+        calls.append(1)
+        release.wait(5)
+        raise OSError("too late")
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", frozen)
+    d = _db(timeout=0.3)
+    results = _concurrent_pings(d, n=3)
+    assert [ok for ok, _ in results] == [False, False, False]
+    assert max(t for _, t in results) < 1.0
+    assert len(calls) == 1  # the three callers shared one probe
+    release.set()
+
+
+def test_stuck_probe_is_replaced_after_timeout(monkeypatch):
+    first = threading.Event()
+    state = {"n": 0}
+
+    def connect(*args, **kwargs):
+        state["n"] += 1
+        if state["n"] == 1:
+            first.wait(5)  # lost in a black hole
+            raise OSError("late")
+        return _Conn()     # DB is back
+
+    monkeypatch.setattr(dbmod.psycopg, "connect", connect)
+    d = _db(timeout=0.2)
+    assert d.ping() is False
+    time.sleep(0.25)       # the stuck probe is now older than timeout_s
+    assert d.ping() is True
+    first.set()
+
+
+def test_published_number_schema_matches_contract_shape():
+    schema = _Body.model_json_schema()["properties"]["tank_l"]
+    assert {k: schema[k] for k in ("type", "exclusiveMinimum", "maximum")} == \
+        {"type": "number", "exclusiveMinimum": 0, "maximum": 500}
+    assert "anyOf" not in schema and "gt" not in schema and "le" not in schema
+
+
+def test_ready_documents_503():
+    responses = make_client().app.openapi()["paths"]["/ready"]["get"]["responses"]
+    assert sorted(responses) == ["200", "503"]

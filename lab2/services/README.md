@@ -11,7 +11,7 @@
 | Проверка JWT (RS256, `iss`, `aud`, `exp`) по JWKS компонента доступа и `X-On-Behalf-Of` с allowlist `ON_BEHALF_ALLOWED_CALLERS` | `auth.py` |
 | `GET /health`: процесс жив. `GET /ready`: своя БД отвечает за 2 с, иначе 503 `not_ready` | `app.py` |
 | Пул БД (не больше 5 соединений) стартует без БД и сам восстанавливается. Все запросы идут через `db.run(lambda conn: ...)` с пределом `DB_QUERY_TIMEOUT_S`: сбой или «замёрзшая» БД дают 503 `database_unavailable`, брошенная запись откатывается | `db.py` |
-| `JsonNumber`: только JSON-число. Строка `"50"` и `true` дают 400, а не превращаются в число | `types.py` |
+| `json_number(gt=0, le=500)`: только JSON-число (строка `"50"` и `true` дают 400), в OpenAPI — `{"type": "number", "exclusiveMinimum": 0, "maximum": 500}` как в контракте | `types.py` |
 | `problem_responses(401, 404, ...)` и схема `userBearer`: OpenAPI операции совпадает с контрактом по кодам и `security`, все ошибки — `application/problem+json` | `errors.py`, `auth.py`, `app.py` |
 | Миграции `python -m frp_platform.migrate migrations`: свои SQL-файлы, advisory lock, контроль изменения применённых файлов | `migrate.py` |
 | OpenAPI сервиса: `/openapi.json` и `/docs` во внутренней сети. Источник истины — `lab2/contracts/openapi/<service>.v1.json` | FastAPI |

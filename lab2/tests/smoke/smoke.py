@@ -140,6 +140,35 @@ def in_net(container: str, method: str, url: str, headers=None, body=None):
         return out["status"], out["body"]
 
 
+# Pairs of simultaneous GET /ready inside the vehicle container (Codex counterexample).
+PARALLEL_READY = r'''
+import concurrent.futures as f, json, sys, threading, time, urllib.request as u, urllib.error
+pairs = int(sys.argv[1])
+def probe(barrier):
+    barrier.wait()
+    t = time.monotonic()
+    try:
+        r = u.urlopen("http://127.0.0.1:8004/ready", timeout=10)
+    except urllib.error.HTTPError as e:
+        r = e
+    return r.status, json.load(r)["checks"]["database"], round(time.monotonic() - t, 2)
+out = []
+with f.ThreadPoolExecutor(2) as pool:
+    for _ in range(pairs):
+        b = threading.Barrier(2)
+        out.append(list(pool.map(probe, [b, b])))
+print(json.dumps(out))
+'''
+
+
+def parallel_ready(pairs: int):
+    proc = compose("exec", "-T", "vehicle", "python", "-c", PARALLEL_READY, str(pairs))
+    try:
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return [[[0, proc.stderr.strip()[-80:], 0]]]
+
+
 def code_of(body) -> str | None:
     return body.get("code") if isinstance(body, dict) else None
 
@@ -316,6 +345,10 @@ def main() -> int:
           f"{status} {(body or {}).get('checks', {}).get('database')}")
     status, body = in_net("vehicle", "GET", "http://127.0.0.1:8004/health")
     check("H2", "vehicle /health", 200, status)
+    pairs = parallel_ready(5)
+    flat = [tuple(r[:2]) for pair in pairs for r in pair]
+    check("H3", "5 пар одновременных /ready при исправной БД", "10×(200, up)",
+          "10×(200, up)" if flat == [(200, "up")] * 10 else str(flat))
     if not args.skip_db_fault:
         t_stop = time.monotonic()
         compose("stop", "postgres", check_rc=True)
@@ -360,7 +393,15 @@ def main() -> int:
                                    dict(vehicle, label=pause_label))
             check("P2b", "postgres на паузе: POST профиля", "503 database_unavailable",
                   f"{status} {code_of(body)}")
-            print(f"      замеры паузы: /ready {ready_s:.1f} с, GET {get_s:.1f} с")
+            pairs = parallel_ready(2)
+            flat = [r for pair in pairs for r in pair]
+            slowest = max(r[2] for r in flat) if flat and isinstance(flat[0][2], (int, float)) else 0
+            check("P1b", "пауза: 2 пары одновременных /ready", "4×(503, down) ≤3с",
+                  f"{len(flat)}×{sorted({tuple(r[:2]) for r in flat})} "
+                  f"{'≤3с' if slowest <= 3 else f'{slowest}с'}"
+                  .replace(f"4×[(503, 'down')]", "4×(503, down)"))
+            print(f"      замеры паузы: /ready {ready_s:.1f} с, GET {get_s:.1f} с, "
+                  f"параллельные /ready до {slowest} с")
         finally:
             compose("unpause", "postgres")  # always, even if a check above raised
         to_back = wait_for(lambda: ready()[0] == 200, 60)
@@ -428,7 +469,7 @@ def main() -> int:
     diffs = []
     for p_, ops in (live or {}).get("paths", {}).items():
         for m_, op in ops.items():
-            if p_ in ("/health", "/ready") or m_ not in ("get", "post", "put", "patch", "delete"):
+            if m_ not in ("get", "post", "put", "patch", "delete"):
                 continue
             ref = contract["paths"].get(p_, {}).get(m_)
             if ref is None:
@@ -444,11 +485,64 @@ def main() -> int:
             got_sec = sorted(k for r in op.get("security", []) for k in r)
             if ref_sec != got_sec:
                 diffs.append(f"{m_.upper()} {p_}: security {got_sec} ≠ {ref_sec}")
+            common = json.loads(CONTRACT_COMMON.read_text())
             for code_, resp_ in op.get("responses", {}).items():
-                if code_.startswith(("4", "5")) and "application/problem+json" not in resp_.get("content", {}):
-                    diffs.append(f"{m_.upper()} {p_} {code_}: не problem+json")
-    check("O1", "OpenAPI vehicle: коды ответов и security как в контракте", "совпадает",
+                ref_resp = ref["responses"].get(code_, {})
+                if "$ref" in ref_resp:  # common.v1.json#/components/responses/<Name>
+                    ref_resp = common["components"]["responses"][ref_resp["$ref"].rsplit("/", 1)[-1]]
+                want_ct = sorted(ref_resp.get("content", {}))
+                got_ct = sorted(resp_.get("content", {}))
+                if want_ct and got_ct != want_ct:
+                    diffs.append(f"{m_.upper()} {p_} {code_}: content {got_ct} ≠ {want_ct}")
+    # Numeric fields of request bodies: published constraints must equal the contract.
+    def resolve(node, spec):
+        while isinstance(node, dict) and "$ref" in node:
+            node = spec["components"]["schemas"][node["$ref"].rsplit("/", 1)[-1]]
+        return node
+    keys = ("type", "exclusiveMinimum", "maximum", "minimum", "exclusiveMaximum")
+    for p_, ops in contract["paths"].items():
+        for m_, ref in ops.items():
+            body = (ref.get("requestBody") or {}).get("content", {}).get("application/json")
+            live_op = ((live or {}).get("paths", {}).get(p_) or {}).get(m_)
+            if not body or not live_op:
+                continue
+            want_props = body["schema"].get("properties", {})
+            got_schema = resolve(live_op["requestBody"]["content"]["application/json"]["schema"],
+                                 live)
+            for name, want in want_props.items():
+                if want.get("type") not in ("number", "integer"):
+                    continue
+                got = resolve(got_schema.get("properties", {}).get(name, {}), live)
+                if {k: got.get(k) for k in keys} != {k: want.get(k) for k in keys}:
+                    diffs.append(f"{m_.upper()} {p_} {name}: схема "
+                                 f"{ {k: got.get(k) for k in keys if k in got} } ≠ "
+                                 f"{ {k: want[k] for k in keys if k in want} }")
+    check("O1", "OpenAPI vehicle: коды, security, /ready и числовые схемы как в контракте",
+          "совпадает",
           "совпадает" if status == 200 and not diffs else "; ".join(diffs)[:300] or str(status))
+
+    # auth is outside the six and has no contract file: its documented error codes must
+    # equal the codes the login really returns.
+    observed = set()
+    for bad in ({"username": "nobody", "password": "wrong"}, {}, {"username": 2, "password": "x"}):
+        st, hd, _ = http("POST", "/v1/auth/token", body=bad)
+        observed.add((str(st), hd.get("content-type")))
+    st, auth_spec = in_net("auth", "GET", "http://127.0.0.1:8000/openapi.json")
+    login = ((auth_spec or {}).get("paths", {}).get("/v1/auth/token") or {}).get("post", {})
+    documented = {c: r for c, r in login.get("responses", {}).items()}
+    problems = []
+    for code_, ctype in sorted(observed):
+        if code_ not in documented:
+            problems.append(f"{code_} не описан")
+        elif ctype not in documented[code_].get("content", {}):
+            problems.append(f"{code_}: {ctype} не описан")
+    if "200" not in documented:
+        problems.append("200 не описан")
+    extra = set(documented) - {c for c, _ in observed} - {"200"}
+    if extra:
+        problems.append(f"описаны, но не возникают: {sorted(extra)}")
+    check("O2", f"OpenAPI auth: вход описывает фактические ответы {sorted(c for c, _ in observed)}",
+          "совпадает", "; ".join(problems) or "совпадает")
 
     multi = sorted({f"{m} {p} {s}={n}" for m, p, s, n in RID_HEADERS if n != 1})
     check("X1", f"ровно один X-Request-ID в каждом ответе шлюза ({len(RID_HEADERS)} ответов)",

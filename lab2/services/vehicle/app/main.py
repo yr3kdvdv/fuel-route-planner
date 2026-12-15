@@ -17,7 +17,7 @@ from frp_platform.app import create_app
 from frp_platform.auth import Principal, user_principal
 from frp_platform.config import Settings
 from frp_platform.errors import ProblemError, problem_responses
-from frp_platform.types import JsonNumber
+from frp_platform.types import json_number
 
 log = logging.getLogger("vehicle")
 settings = Settings.from_env(needs_database=True)
@@ -32,8 +32,8 @@ class VehicleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: Annotated[str, Field(max_length=80)] | None = None
     fuel_type: FuelType
-    tank_l: Annotated[JsonNumber, Field(gt=0, le=500, allow_inf_nan=False)]
-    consumption_l_per_100km: Annotated[JsonNumber, Field(gt=0, le=100, allow_inf_nan=False)]
+    tank_l: json_number(gt=0, le=500, description="Литры, объём бака.")
+    consumption_l_per_100km: json_number(gt=0, le=100, description="Литры на 100 км.")
 
 
 class Vehicle(BaseModel):

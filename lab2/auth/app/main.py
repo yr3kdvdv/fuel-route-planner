@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from frp_platform.app import create_app
 from frp_platform.auth import TokenVerifier, user_principal
 from frp_platform.config import Settings
-from frp_platform.errors import ProblemError
+from frp_platform.errors import ProblemError, problem_responses
 
 ISSUER = os.environ.get("JWT_ISSUER", "frp-auth")
 USER_AUD = os.environ.get("JWT_USER_AUDIENCE", "frp-api")
@@ -110,7 +110,8 @@ class TokenOut(BaseModel):
 
 
 @app.post("/v1/auth/token", response_model=TokenOut, tags=["auth"],
-          summary="Вход тестового пользователя (регистрации нет)")
+          summary="Вход тестового пользователя (регистрации нет)",
+          responses=problem_responses(400, 401, 422))
 def login(body: Login) -> TokenOut:
     if not _check(USERS, body.username, body.password):
         log.warning("login_failed")  # no username: it can be personal data
@@ -123,7 +124,8 @@ def login(body: Login) -> TokenOut:
     return TokenOut(access_token=_issue(sub, USER_AUD, USER_TTL, roles), expires_in=USER_TTL)
 
 
-@app.post("/internal/v1/auth/service-token", response_model=TokenOut, tags=["internal"])
+@app.post("/internal/v1/auth/service-token", response_model=TokenOut, tags=["internal"],
+          responses=problem_responses(400, 401, 422))
 def service_token(body: ClientLogin) -> TokenOut:
     if not body.client_id.startswith("svc:") or not _check(CLIENTS, body.client_id,
                                                            body.client_secret):
@@ -140,7 +142,10 @@ def jwks():
 
 
 @app.get("/internal/v1/auth/verify", tags=["internal"], status_code=204,
-         summary="Для nginx auth_request: только пользовательский токен")
+         summary="Для nginx auth_request: только пользовательский токен",
+         responses={401: {"description": "Токен не принят; причина в заголовке X-Auth-Error "
+                                         "(token_missing | token_invalid | token_expired), "
+                                         "тела нет."}})
 def verify(request: Request) -> Response:
     # nginx cannot read a subrequest body, so the reason travels in X-Auth-Error.
     try:

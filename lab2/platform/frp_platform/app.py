@@ -128,7 +128,17 @@ def create_app(settings: Settings, *, title: str, version: str = "1.0.0",
     def health():
         return {"status": "ok", "service": settings.service_name}
 
-    @app.get("/ready", tags=["service"], summary="Обязательные зависимости доступны")
+    ready_body = {"type": "object", "required": ["status", "service", "checks"],
+                  "properties": {"status": {"enum": ["ready", "not_ready"]},
+                                 "service": {"type": "string"},
+                                 "checks": {"type": "object",
+                                            "additionalProperties": {"enum": ["up", "down"]}}}}
+
+    @app.get("/ready", tags=["service"], summary="Обязательные зависимости доступны",
+             responses={200: {"description": "Готов.",
+                              "content": {"application/json": {"schema": ready_body}}},
+                        503: {"description": "Не готов: обязательная зависимость down.",
+                              "content": {"application/json": {"schema": ready_body}}}})
     def ready():
         checks: dict[str, str] = {}
         if database:
