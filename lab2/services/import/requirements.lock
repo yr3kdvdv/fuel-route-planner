@@ -1,0 +1,8 @@
+# import only: OSM .osm.pbf reader (libosmium bindings) on top of platform/requirements.lock.
+# Pinned for python:3.12-slim-bookworm, linux/arm64 and linux/amd64 (resolved 2026-12-15).
+# osmium needs libexpat1 from the OS (installed in the Dockerfile); requests is its only
+# Python dependency (used by osmium.replication, not by this service).
+osmium==4.4.0
+requests==2.34.2
+charset-normalizer==3.5.3
+urllib3==2.8.1

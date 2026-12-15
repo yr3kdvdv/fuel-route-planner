@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""B1 + B2 smoke: access, isolation, readiness and the station catalog through the real
-gateway and processes.
+"""B1 + B2 smoke: access, isolation, readiness, the station catalog and the import API through
+the real gateway and processes. A real OSM download is not started here (335 MB from
+Geofabrik on every CI run); the import itself is tested by make test and by hand (README).
 
 Runs on the host with the standard library only (Python 3.9+). Prints statuses and
 anonymised IDs, never tokens or passwords. Exit code 1 if any check fails.
@@ -43,6 +44,7 @@ RID_HEADERS = []
 PROBLEM_CODES = set()  # every problem+json "code" the smoke has seen
 CONTRACT_COMMON = ROOT / "lab2" / "contracts" / "openapi" / "common.v1.json"
 CONTRACT_VEHICLE = ROOT / "lab2" / "contracts" / "openapi" / "vehicle.v1.json"
+CONTRACT_IMPORT = ROOT / "lab2" / "contracts" / "openapi" / "import.v1.json"
 
 
 def anon(value: str) -> str:
@@ -372,6 +374,53 @@ def main() -> int:
         cat_exposed = False
     check("CT13", "порт catalog 8002 закрыт на хосте", False, cat_exposed)
 
+    # --- import (B2, #3 part 2): admin-only API, its own readiness ------------------------
+    admin_name = env.get("AUTH_ADMIN_USERS", "").split(",")[0].strip()
+    status, _, tok_adm = http("POST", "/v1/auth/token",
+                              body={"username": admin_name, "password": users.get(admin_name, "")})
+    token_adm = (tok_adm or {}).get("access_token", "") if isinstance(tok_adm, dict) else ""
+    roles = json.loads(_b64(token_adm.split(".")[1])).get("roles") if token_adm.count(".") == 2 else None
+    check("IM1", "вход администратора импорта", "200 roles=['admin']", f"{status} roles={roles}")
+    imports = "/v1/imports"
+    status, _, body = http("POST", imports, body={"region": "romania", "source": "geofabrik"})
+    check("IM2", "запуск импорта без токена", "401 token_missing", f"{status} {code_of(body)}")
+    status, _, body = http("POST", imports, token_a, {"region": "romania", "source": "geofabrik"})
+    check("IM3", "водитель запускает импорт", "403 forbidden_role", f"{status} {code_of(body)}")
+    status, _, body = http("POST", imports, token_adm, {"region": "atlantis", "source": "geofabrik"})
+    check("IM4", "admin: неизвестный регион", "422 validation_failed region",
+          f"{status} {code_of(body)} {','.join(e.get('field', '') for e in (body or {}).get('errors', []))}")
+    status, _, body = http("POST", imports, token_adm, {"region": "romania", "source": "geofabrik",
+                                                         "source_url": "http://evil.example/x.osm.pbf"})
+    check("IM5", "admin: адрес выгрузки вне источника", "422 validation_failed",
+          f"{status} {code_of(body)}")
+    imp_rid = str(uuid.uuid4())
+    status, _, body = http("GET", f"{imports}/{uuid.uuid4()}", token_adm, headers={"X-Request-ID": imp_rid})
+    check("IM6", "admin: несуществующее задание", "404 import_not_found", f"{status} {code_of(body)}")
+    imp_ready = lambda: in_net("import", "GET", "http://127.0.0.1:8001/ready")
+    status, body = imp_ready()
+    check("IM7", "import /ready во внутренней сети", "200 up",
+          f"{status} {(body or {}).get('checks', {}).get('database')}")
+    compose("stop", "catalog", check_rc=True)
+    status, body = imp_ready()
+    check("IM8", "catalog остановлен: import /ready не зависит от него", "200 up",
+          f"{status} {(body or {}).get('checks', {}).get('database')}")
+    compose("start", "catalog", check_rc=True)
+    wait_for(lambda: cat_ready()[0] == 200, 60)
+    try:
+        socket.create_connection(("127.0.0.1", 8001), timeout=1).close()
+        imp_exposed = True
+    except OSError:
+        imp_exposed = False
+    check("IM9", "порт import 8001 закрыт на хосте", False, imp_exposed)
+    status, live_imp = in_net("import", "GET", "http://127.0.0.1:8001/openapi.json")
+    want_imp = json.loads(CONTRACT_IMPORT.read_text())["paths"]
+    shape = lambda paths: {(p_, m_, tuple(sorted(op.get("responses", {}))))
+                           for p_, ops in paths.items() for m_, op in ops.items()
+                           if m_ in ("get", "post")}
+    check("IM10", "OpenAPI import: пути, методы и коды как в контракте", "совпадает",
+          "совпадает" if status == 200 and shape(live_imp.get("paths", {})) == shape(want_imp)
+          else str(sorted(shape(live_imp.get("paths", {})) ^ shape(want_imp)))[:300])
+
     # --- input errors -----------------------------------------------------------------
     status, _, body = http("POST", "/v1/vehicles", token_a, dict(vehicle, tank_l=0))
     check("E1", "tank_l=0", "422 validation_failed", f"{status} {code_of(body)}")
@@ -447,6 +496,12 @@ def main() -> int:
               f"{status} {(body or {}).get('checks', {}).get('database')}")
         status, _, body = http("GET", radius, token_a)
         check("CT15", "БД остановлена: поиск АЗС", "503 database_unavailable", f"{status} {code_of(body)}")
+        status, body = imp_ready()
+        check("IM11", "БД остановлена: import /ready", "503 down",
+              f"{status} {(body or {}).get('checks', {}).get('database')}")
+        status, _, body = http("GET", f"{imports}/{uuid.uuid4()}", token_adm)
+        check("IM12", "БД остановлена: статус задания", "503 database_unavailable",
+              f"{status} {code_of(body)}")
         t_start = time.monotonic()
         compose("start", "postgres", check_rc=True)
         to_ready = wait_for(lambda: ready()[0] == 200, 60)
@@ -525,7 +580,7 @@ def main() -> int:
 
     # --- logs: required fields, request_id trace, no secrets ------------------------------
     parsed, not_json, nginx_errors = [], 0, 0
-    for svc in ("vehicle", "auth", "gateway", "catalog"):
+    for svc in ("vehicle", "auth", "gateway", "catalog", "import"):
         for line in compose("logs", "--no-color", "--no-log-prefix", svc).stdout.splitlines():
             try:
                 parsed.append(json.loads(line))
@@ -538,7 +593,7 @@ def main() -> int:
     fields_ok = bool(parsed) and all(
         all(k in rec for k in ("timestamp", "service", "level", "request_id", "message"))
         for rec in parsed)
-    check("L1", f"vehicle/auth/catalog и access-лог шлюза — JSON с 5 полями ({len(parsed)} строк)",
+    check("L1", f"vehicle/auth/catalog/import и access-лог шлюза — JSON с 5 полями ({len(parsed)} строк)",
           "0 не-JSON, поля есть", f"{not_json} не-JSON, поля {'есть' if fields_ok else 'нет'}")
     print(f"      error_log nginx (не JSON, формат nginx): {nginx_errors} строк, проверены в L4")
     traced = sorted({r["service"] for r in parsed if r.get("request_id") == rid})
@@ -547,13 +602,17 @@ def main() -> int:
     traced = sorted({r["service"] for r in parsed if r.get("request_id") == cat_rid})
     check("CT17", "request_id поиска АЗС виден в шлюзе, auth и catalog", "auth,catalog,gateway",
           ",".join(traced))
+    traced = sorted({r["service"] for r in parsed if r.get("request_id") == imp_rid})
+    check("IM13", "request_id запроса задания виден в шлюзе, auth и import", "auth,gateway,import",
+          ",".join(traced))
     check("CT18", "координаты водителя не попали в логи", False,
           any("47.1585" in json.dumps(r) for r in parsed))  # the query string is never logged
     check("L3", "owner_mismatch записан в лог vehicle", True,
           any(r.get("message") == "owner_mismatch" for r in parsed))
     secrets = new_tokens + [token_a, token_b, svc_token, import_token, planner_token, pass_a, pass_b,
                "Bearer ey", env["POSTGRES_PASSWORD"], env["VEHICLE_DB_PASSWORD"],
-               env["CATALOG_DB_PASSWORD"]]
+               env["CATALOG_DB_PASSWORD"], env["IMPORT_DB_PASSWORD"], env["IMPORT_CLIENT_SECRET"],
+               token_adm, users.get(admin_name)]
     all_logs = compose("logs", "--no-color").stdout
     check("L4", "в логах нет токенов и паролей", False, any(s and s in all_logs for s in secrets))
 
