@@ -1,0 +1,18 @@
+# Contract and schema validators for make test / make contracts (B2, #3).
+# Installed on top of the catalog image (platform/requirements.lock); resolved 2026-12-15
+# for python:3.12-slim-bookworm, linux/arm64 and linux/amd64.
+attrs==26.1.0
+jsonschema==4.26.0
+jsonschema-path==0.4.6
+jsonschema-specifications==2025.9.1
+lazy-object-proxy==1.13.1
+openapi-schema-validator==0.8.1
+openapi-spec-validator==0.8.5
+pathable==0.5.0
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
+PyYAML==6.0.5
+referencing==0.37.0
+rfc3339-validator==0.1.4
+rpds-py==2026.9.1
+six==1.17.0

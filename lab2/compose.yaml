@@ -115,6 +115,41 @@ services:
     cpus: 0.5
     mem_limit: 256m
 
+  catalog-migrate:
+    image: frp/catalog:dev
+    build: { context: ., dockerfile: services/catalog/Dockerfile }
+    command: ["python", "-m", "frp_platform.migrate", "migrations"]
+    environment:
+      SERVICE_NAME: catalog
+      DATABASE_URL: postgresql://catalog_svc:${CATALOG_DB_PASSWORD}@postgres:5432/catalog_db
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    cpus: 0.5
+    mem_limit: 256m
+
+  catalog:
+    image: frp/catalog:dev
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: catalog
+      PORT: "8002"
+      DATABASE_URL: postgresql://catalog_svc:${CATALOG_DB_PASSWORD}@postgres:5432/catalog_db
+      # Only import may write stations (POST /internal/v1/stations/batch).
+      CATALOG_BATCH_CALLERS: svc:import
+    depends_on:
+      catalog-migrate: { condition: service_completed_successfully }
+      auth: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8002/health',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.5
+    mem_limit: 256m
+
   gateway:
     image: nginx:1.28-alpine
     environment:
@@ -126,6 +161,7 @@ services:
     depends_on:
       auth: { condition: service_healthy }
       vehicle: { condition: service_healthy }
+      catalog: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 15s

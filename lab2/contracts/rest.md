@@ -26,9 +26,11 @@
 | `GET /v1/stations?lat=&lon=&radius_m=&fuel_type=&brand=&limit=` | внешний | `radius_m` 1…50 000 | 200 `{"stations": [Station + "distance_m" (по прямой)]}` | 422 одновременно bbox и радиус |
 | `GET /v1/stations/{id}` | внешний | — | 200 Station | 404 |
 | `POST /internal/v1/stations/corridor` | внутренний (planner) | `{"geometry": {"type": "LineString", "coordinates": [[lon, lat], …]}, "buffer_m": 2000, "fuel_type": null, "limit": 50}` | 200 `{"stations": [Station + "offset_along_route_m", "distance_from_line_m"]}` | 422 геометрия пустая |
-| `POST /internal/v1/stations/batch` | внутренний (import) | `{"import_id", "upserts": [Station], "deletes": [{"osm_type", "osm_id"}]}` | 200 `{"created", "updated", "unchanged", "deleted"}` | 422 |
+| `POST /internal/v1/stations/batch` | внутренний (import) | `{"import_id", "upserts": [Station], "deletes": [{"osm_type", "osm_id"}]}`, до 1000 в каждом списке | 200 `{"created", "updated", "unchanged", "deleted"}` | 403 `forbidden_role` — сервис не из `CATALOG_BATCH_CALLERS`; 422 дубль ключа в пачке или больше 1000 |
 
 `Station`: `station_id`, `osm_type`, `osm_id`, `name`, `brand`, `location {lat, lon}`, `fuel_types []`, `opening_hours` (строка OSM или `null`), `timezone` (IANA).
+
+Границы включены: станция с `distance_m = radius_m` или `distance_from_line_m = buffer_m` попадает в ответ, сравнение — по тому же неокруглённому числу, что получает клиент. `station_id` выводится из ключа источника: `st-node-42`, `st-way-42`.
 
 Planner запрашивает коридор **без** фильтра топлива, чтобы объяснить исключение «чужое топливо». Отсев по топливу идёт до вызовов routing. `distance_from_line_m` (по прямой до линии маршрута) и `offset_along_route_m` нужны только для отбора кандидатов, а не для достижимости. Пример: `st-120` в 150 м от трассы, но объезд 13 мин.
 
