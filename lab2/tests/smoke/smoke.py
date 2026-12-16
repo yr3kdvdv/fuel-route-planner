@@ -632,11 +632,9 @@ def main() -> int:
                 diffs.append(f"{m_.upper()} {p_}: нет в контракте")
                 continue
             want, got = set(ref["responses"]), set(op.get("responses", {}))
-            # Contract codes that cannot occur in B1, each with a reason (B3 adds them).
-            not_in_b1 = {("post", "/v1/vehicles"): {"404"}}.get((m_, p_), set())  # model_id
-            if not got <= want or want - got != not_in_b1:
-                diffs.append(f"{m_.upper()} {p_}: ответы {sorted(got)}, контракт {sorted(want)},"
-                             f" допустимо без {sorted(not_in_b1)}")
+            # B3 (#4) implements the whole contract: no code may be missing any more.
+            if got != want:
+                diffs.append(f"{m_.upper()} {p_}: ответы {sorted(got)}, контракт {sorted(want)}")
             ref_sec = sorted(k for r in ref.get("security", []) for k in r)
             got_sec = sorted(k for r in op.get("security", []) for k in r)
             if ref_sec != got_sec:
