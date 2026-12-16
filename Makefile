@@ -5,8 +5,8 @@
 #   make down     stop and remove containers, keep data volumes
 #   make clean    down + delete volumes (clean state for the next `make up`)
 #   make unit     platform unit tests inside the service image (no network)
-#   make test     unit + catalog and import tests on live processes with a throwaway PostGIS
-#   make contracts  OpenAPI/event schemas, embedded examples, catalog and import code vs. contract
+#   make test     unit + catalog, import and vehicle tests on live processes with a throwaway DB
+#   make contracts  OpenAPI/event schemas, embedded examples, catalog, import and vehicle code vs. contract
 #   make check    kit check (tools/check.py), independent of the application
 
 # Docker Desktop on macOS may not put docker in PATH: fall back to the app bundle.
@@ -16,7 +16,7 @@ COMPOSE := $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frp
 export COMPOSE
 PYTHON ?= python3
 
-.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test contracts check logs ps stats
+.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test contracts check logs ps stats
 
 doctor:
 	@DOCKER="$(DOCKER)" sh lab2/scripts/doctor.sh
@@ -47,7 +47,7 @@ unit:
 	  -v "$(CURDIR)/lab2/contracts:/contracts:ro" \
 	  -e PYTHONDONTWRITEBYTECODE=1 frp/vehicle:dev python -m pytest -q -p no:cacheprovider /tests
 
-test: unit catalog-test import-test
+test: unit catalog-test import-test vehicle-test
 
 # Own containers and network (frp-catalog-test-*), tmpfs database: does not touch `make up`.
 catalog-test:
@@ -57,6 +57,11 @@ catalog-test:
 # component, stub source and a fault proxy; tmpfs database. Does not touch `make up`.
 import-test:
 	DOCKER="$(DOCKER)" sh lab2/services/import/tests/run.sh
+
+# Own containers and network (frp-vehicle-test-*): live vehicle processes, tmpfs database,
+# real HTTP against lab2/tests/range-cases.json. Does not touch `make up`.
+vehicle-test:
+	DOCKER="$(DOCKER)" sh lab2/tests/vehicle/run.sh
 
 contracts:
 	DOCKER="$(DOCKER)" sh lab2/tests/contracts/run.sh
