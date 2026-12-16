@@ -1,4 +1,4 @@
-name: Lab2 platform (B1, B2 catalog)
+name: Lab2 platform (B1, B2 catalog + import)
 # Same commands as on the Mac: make doctor / test / contracts / up / smoke / clean.
 # Differences from the local run: GitHub runner is linux/amd64 (the Mac is arm64), images are
 # pulled cold, Docker has the runner's limits, secrets are generated per run by `make env`.
@@ -20,9 +20,9 @@ jobs:
           persist-credentials: false
       - name: doctor
         run: make doctor
-      - name: tests (platform unit + catalog on a live process with throwaway PostGIS)
+      - name: tests (platform unit + catalog and import on live processes with throwaway PostGIS)
         run: make test
-      - name: contracts (OpenAPI, event schemas, examples, catalog code vs. contract)
+      - name: contracts (OpenAPI, event schemas, examples, catalog and import code vs. contract)
         run: make contracts
       - name: up from a clean state
         run: make env && make up

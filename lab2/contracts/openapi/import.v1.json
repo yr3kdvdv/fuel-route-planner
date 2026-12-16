@@ -3,7 +3,7 @@
   "info": {
     "title": "Fuel Route Planner · import",
     "version": "1.0.0",
-    "description": "Загрузка выгрузки OSM amenity=fuel, нормализация, поставка в catalog через `POST /internal/v1/stations/batch`. Отказ catalog → задание `delivery_failed` с повтором, своя БД цела; `/ready` зависит только от import_db."
+    "description": "Загрузка выгрузки OSM amenity=fuel, нормализация, поставка в catalog через `POST /internal/v1/stations/batch`. Отказ catalog → задание `delivery_failed` с повтором, своя БД цела; `/ready` зависит только от import_db. Каждая поставка передаёт все живые станции региона и неподтверждённые удаления, поэтому повтор безопасен и чинит потерю данных в catalog."
   },
   "servers": [
     {
@@ -20,7 +20,7 @@
       "post": {
         "operationId": "createImport",
         "summary": "Запустить импорт региона",
-        "description": "Только роль admin. Повтор той же выгрузки не создаёт дублей.",
+        "description": "Только роль admin. Повтор той же выгрузки не создаёт дублей. 422 `validation_failed`: регион не настроен (`errors[].code=unknown_region`) или адрес вне источника (`source_not_allowed`). 409 `import_in_progress`: задание региона уже queued или running.",
         "tags": [
           "import"
         ],
@@ -80,7 +80,8 @@
                   "region": {
                     "type": "string",
                     "description": "Регион.",
-                    "pattern": "^[a-z-]+$"
+                    "pattern": "^[a-z-]+$",
+                    "maxLength": 64
                   },
                   "source": {
                     "enum": [
@@ -89,8 +90,9 @@
                   },
                   "source_url": {
                     "type": "string",
-                    "description": "URL выгрузки .osm.pbf.",
-                    "format": "uri"
+                    "description": "URL выгрузки .osm.pbf. Поле не передано — <IMPORT_SOURCE_BASE><region>/<region>-latest.osm.pbf. null — 400 bad_request, пустая строка — 422 validation_failed; адрес вне настроенного источника (IMPORT_SOURCE_BASE) — 422 source_not_allowed. Перенаправления тоже проверяются.",
+                    "format": "uri",
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -234,7 +236,8 @@
           "region": {
             "type": "string",
             "description": "Регион выгрузки.",
-            "pattern": "^[a-z-]+$"
+            "pattern": "^[a-z-]+$",
+            "maxLength": 64
           },
           "status": {
             "enum": [
@@ -244,7 +247,7 @@
               "delivery_failed",
               "failed"
             ],
-            "description": "delivery_failed — данные разобраны и сохранены, но catalog не принял пачку; повтор поставки идемпотентен по (osm_type, osm_id)."
+            "description": "queued → running → succeeded | delivery_failed | failed. delivery_failed — данные разобраны и сохранены в import_db, но catalog не принял все пачки; повтор поставки автоматический с нарастающей паузой и идемпотентен по (osm_type, osm_id). failed — выгрузка не скачана или не разобрана. succeeded пишется только после ответа 200 на каждую пачку попытки."
           },
           "source_checksum": {
             "oneOf": [
@@ -264,7 +267,7 @@
             "properties": {
               "seen": {
                 "type": "integer",
-                "description": "Объектов в выгрузке.",
+                "description": "Объектов amenity=fuel в выгрузке.",
                 "minimum": 0
               },
               "created": {
@@ -284,12 +287,22 @@
               },
               "invalid": {
                 "type": "integer",
-                "description": "Отклонено нормализацией.",
+                "description": "Отклонено нормализацией: no_fuel_types, unsupported_fuel_types, relation_unsupported, no_location.",
+                "minimum": 0
+              },
+              "fuel_inferred": {
+                "type": "integer",
+                "description": "Приняты без единого fuel:*=yes (в том числе неподдерживаемого): бензин и/или дизель выведены по известной сети; явное fuel:diesel=no или fuel:octane_95=no не переопределяется.",
                 "minimum": 0
               },
               "delivered": {
                 "type": "integer",
-                "description": "Передано в catalog.",
+                "description": "Передано в catalog в последней попытке (станции и удаления).",
+                "minimum": 0
+              },
+              "deleted": {
+                "type": "integer",
+                "description": "Пропали из выгрузки региона и удаляются из catalog.",
                 "minimum": 0
               }
             },
@@ -299,6 +312,8 @@
               "updated",
               "unchanged",
               "invalid",
+              "fuel_inferred",
+              "deleted",
               "delivered"
             ]
           },
@@ -315,7 +330,7 @@
                 "properties": {
                   "code": {
                     "type": "string",
-                    "description": "Код."
+                    "description": "Код: catalog_error, catalog_timeout, catalog_rejected, catalog_forbidden, auth_unavailable, auth_timeout, download_failed, download_timeout, download_too_large, source_not_allowed, source_invalid, superseded."
                   },
                   "message": {
                     "type": "string",
@@ -331,6 +346,74 @@
                 "type": "null"
               }
             ]
+          },
+          "dataset": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Происхождение данных (регион — в region, контрольная сумма — в source_checksum).",
+                "properties": {
+                  "source": {
+                    "enum": [
+                      "geofabrik"
+                    ]
+                  },
+                  "source_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "Скачанный адрес (после перенаправлений)."
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Версия: номер репликации из заголовка .osm.pbf или имя датированного файла."
+                  },
+                  "data_timestamp": {
+                    "oneOf": [
+                      {
+                        "$ref": "common.v1.json#/components/schemas/DateTime"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Дата данных OSM (osmosis_replication_timestamp), иначе Last-Modified источника."
+                  },
+                  "license": {
+                    "const": "ODbL-1.0"
+                  },
+                  "attribution": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Обязательная подпись источника."
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Размер скачанного файла."
+                  },
+                  "test_data": {
+                    "type": "boolean",
+                    "description": "true — тестовая выборка (регион test-*), не настоящая выгрузка."
+                  }
+                },
+                "required": [
+                  "source",
+                  "source_url",
+                  "version",
+                  "data_timestamp",
+                  "license",
+                  "attribution",
+                  "size_bytes",
+                  "test_data"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Происхождение данных; null, пока выгрузка не скачана."
           },
           "created_at": {
             "$ref": "common.v1.json#/components/schemas/DateTime"
@@ -354,6 +437,7 @@
           "stats",
           "delivery_attempts",
           "last_error",
+          "dataset",
           "created_at",
           "finished_at"
         ]

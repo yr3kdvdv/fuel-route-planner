@@ -69,7 +69,9 @@ services:
       <<: *svc-env
       SERVICE_NAME: auth
       AUTH_TEST_USERS: ${AUTH_TEST_USERS:?run make env}
-      AUTH_SERVICE_CLIENTS: ${AUTH_SERVICE_CLIENTS:?run make env}
+      # svc:import gets its secret from its own variable: the import container receives
+      # only IMPORT_CLIENT_SECRET, never the secrets of the other services.
+      AUTH_SERVICE_CLIENTS: ${AUTH_SERVICE_CLIENTS:?run make env},svc:import:${IMPORT_CLIENT_SECRET:?run make env}
       AUTH_ADMIN_USERS: ${AUTH_ADMIN_USERS:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8000/ready',timeout=2)"]
@@ -150,6 +152,55 @@ services:
     cpus: 0.5
     mem_limit: 256m
 
+  import-migrate:
+    image: frp/import:dev
+    build: { context: ., dockerfile: services/import/Dockerfile }
+    command: ["python", "-m", "frp_platform.migrate", "migrations"]
+    environment:
+      SERVICE_NAME: import
+      DATABASE_URL: postgresql://import_svc:${IMPORT_DB_PASSWORD}@postgres:5432/import_db
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    cpus: 0.5
+    mem_limit: 256m
+
+  # Not depending on catalog on purpose: a catalog outage is a job state (delivery_failed,
+  # retried), not a reason for import to stay down. /ready = import_db only.
+  import:
+    image: frp/import:dev
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: import
+      PORT: "8001"
+      DATABASE_URL: postgresql://import_svc:${IMPORT_DB_PASSWORD}@postgres:5432/import_db
+      CATALOG_URL: http://catalog:8002
+      AUTH_TOKEN_URL: http://auth:8000/internal/v1/auth/service-token
+      IMPORT_CLIENT_ID: svc:import
+      IMPORT_CLIENT_SECRET: ${IMPORT_CLIENT_SECRET:?run make env}
+      # region=IANA zone. URL: <IMPORT_SOURCE_BASE><region>/<region>-latest.osm.pbf
+      IMPORT_REGIONS: ${IMPORT_REGIONS:-romania=Europe/Bucharest}
+      IMPORT_SOURCE_BASE: ${IMPORT_SOURCE_BASE:-https://download.geofabrik.de/europe/}
+      IMPORT_BATCH_SIZE: "500"
+      IMPORT_CATALOG_TIMEOUT_S: "5"
+      IMPORT_RETRY_BASE_S: "5"
+      IMPORT_RETRY_MAX_S: "300"
+      IMPORT_MAX_DELIVERY_ATTEMPTS: "8"
+      IMPORT_MAX_DOWNLOAD_MB: "1024"
+    depends_on:
+      import-migrate: { condition: service_completed_successfully }
+      auth: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8001/health',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    # Parsing Romania (335 MB .osm.pbf) peaks at 62 MB (measured); the file goes to /tmp/import.
+    cpus: 1.0
+    mem_limit: 256m
+
   gateway:
     image: nginx:1.28-alpine
     environment:
@@ -162,6 +213,7 @@ services:
       auth: { condition: service_healthy }
       vehicle: { condition: service_healthy }
       catalog: { condition: service_healthy }
+      import: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 15s

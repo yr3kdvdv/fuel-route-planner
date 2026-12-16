@@ -1,0 +1,116 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  ТЕСТОВЫЕ ДАННЫЕ, НЕ НАСТОЯЩАЯ ВЫГРУЗКА OSM (Issue #3, make test).
+  Вымышленные объекты около Ясс. Тесты превращают этот файл в .osm.pbf и раздают его
+  импорту как регион test-iasi; у такого задания dataset.test_data = true.
+  Каждый объект проверяет одно правило нормализации (lab2/services/import/app/osm.py),
+  ожидаемый результат - lab2/tests/data/import-expected.json.
+-->
+<osm version="0.6" generator="frp-test-fixture (TEST DATA, not OpenStreetMap)">
+  <bounds minlat="47.10" minlon="27.50" maxlat="47.20" maxlon="27.70"/>
+
+  <!-- node 42 и way 42: один ID, разные типы OSM, две разные станции -->
+  <node id="42" version="1" lat="47.1610000" lon="27.6050000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="MOL Copou"/>
+    <tag k="brand" v="MOL"/>
+    <tag k="fuel:diesel" v="yes"/>
+    <tag k="fuel:octane_95" v="yes"/>
+    <tag k="opening_hours" v="24/7"/>
+  </node>
+  <!-- контур way 42: координата станции = среднее четырёх разных узлов -->
+  <node id="9001" version="1" lat="47.1400000" lon="27.5800000"/>
+  <node id="9002" version="1" lat="47.1400000" lon="27.5810000"/>
+  <node id="9003" version="1" lat="47.1410000" lon="27.5810000"/>
+  <node id="9004" version="1" lat="47.1410000" lon="27.5800000"/>
+  <way id="42" version="1">
+    <nd ref="9001"/><nd ref="9002"/><nd ref="9003"/><nd ref="9004"/><nd ref="9001"/>
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="Lukoil Păcurari"/>
+    <tag k="brand" v="Lukoil"/>
+    <tag k="fuel:diesel" v="yes"/>
+    <tag k="fuel:lpg" v="yes"/>
+    <tag k="opening_hours" v="Mo-Su 06:00-22:00"/>
+  </way>
+
+  <!-- три вида топлива и часы по дням; это поле тест меняет, чтобы проверить обновление -->
+  <node id="43" version="1" lat="47.1500000" lon="27.6200000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="Petrom Tătărași"/>
+    <tag k="brand" v="Petrom"/>
+    <tag k="fuel:octane_95" v="yes"/>
+    <tag k="fuel:diesel" v="yes"/>
+    <tag k="fuel:lpg" v="yes"/>
+    <tag k="opening_hours" v="Mo-Fr 06:00-22:00; Sa-Su 08:00-20:00"/>
+  </node>
+
+  <!-- нет name: название берётся из brand -->
+  <node id="44" version="1" lat="47.1700000" lon="27.5700000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="brand" v="OMV"/>
+    <tag k="fuel:octane_98" v="yes"/>
+    <tag k="fuel:diesel" v="yes"/>
+  </node>
+
+  <!-- нет name и brand: название "АЗС", сеть null; operator сетью не считается -->
+  <node id="45" version="1" lat="47.1200000" lon="27.6400000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="operator" v="SC Gaz Nord SRL"/>
+    <tag k="fuel:cng" v="yes"/>
+  </node>
+
+  <!-- нет fuel:*, но известная сеть (регистр не важен): бензин и дизель по сети, fuel_inferred -->
+  <node id="53" version="1" lat="47.1750000" lon="27.5900000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="LukOil Dacia"/>
+    <tag k="brand" v="LukOil"/>
+  </node>
+
+  <!-- нет ни одного fuel:*=yes и сеть неизвестна: отклоняется как no_fuel_types -->
+  <node id="46" version="1" lat="47.1300000" lon="27.5500000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="Benzinărie fără date"/>
+  </node>
+
+  <!-- relation: отклоняется как relation_unsupported -->
+  <relation id="47" version="1">
+    <member type="node" ref="9001" role=""/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="Relation station"/>
+    <tag k="fuel:diesel" v="yes"/>
+  </relation>
+
+  <!-- лишние пробелы, "Yes" с заглавной, HGV_diesel и octane_100 -->
+  <node id="48" version="1" lat="47.1800000" lon="27.6100000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="  Rompetrol   Gara "/>
+    <tag k="brand" v="  Rompetrol  "/>
+    <tag k="fuel:HGV_diesel" v="yes"/>
+    <tag k="fuel:octane_100" v="Yes"/>
+  </node>
+
+  <!-- fuel:diesel=no не считается; пустые часы дают null ("график неизвестен") -->
+  <node id="49" version="1" lat="47.1650000" lon="27.6300000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="Socar Bucium"/>
+    <tag k="brand" v="Socar"/>
+    <tag k="fuel:diesel" v="no"/>
+    <tag k="fuel:octane_95" v="yes"/>
+    <tag k="opening_hours" v="   "/>
+  </node>
+
+  <!-- тест удаляет этот объект из выгрузки и проверяет удаление из каталога -->
+  <node id="50" version="1" lat="47.1450000" lon="27.6600000">
+    <tag k="amenity" v="fuel"/>
+    <tag k="name" v="Gazprom Moara de Vânt"/>
+    <tag k="brand" v="Gazprom"/>
+    <tag k="fuel:lpg" v="yes"/>
+  </node>
+
+  <!-- не АЗС: в seen не входит -->
+  <node id="51" version="1" lat="47.1550000" lon="27.6000000">
+    <tag k="amenity" v="cafe"/>
+    <tag k="name" v="Cafe"/>
+  </node>
+</osm>
