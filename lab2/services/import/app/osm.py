@@ -13,6 +13,8 @@ What one station becomes (the catalog batch item, catalog.v1.json):
 * name       name → brand → "АЗС" (the catalog requires a name; many OSM stations have none).
 * brand      brand tag, spaces collapsed, or null. Operator (the company) is not a brand.
 * fuel_types fuel:* = yes mapped to petrol / diesel / lpg / cng, sorted, without duplicates.
+             Only unsupported fuel:*=yes (e85, electricity, octane …) → rejected as
+             "unsupported_fuel_types", never guessed.
              No fuel:* = yes at all (79 % of Romanian stations, romania-261214) and the brand
              is a known full-service chain (CHAIN_FUELS) → ["diesel", "petrol"] minus every
              type the source denies (fuel:diesel=no), counted as fuel_inferred. This is an assumption chosen by the student on 2026-12-15 to keep
@@ -41,7 +43,7 @@ FUEL_KEYS = {
     "lpg": "lpg",
     "cng": "cng",
 }
-REASONS = ("no_fuel_types", "no_location", "relation_unsupported")
+REASONS = ("no_fuel_types", "unsupported_fuel_types", "no_location", "relation_unsupported")
 # Full-service chains of the demo region that sell both petrol and diesel at every station.
 # Compared in lower case ("LukOil", "SOCAR" match). Only used when fuel:* says nothing.
 CHAIN_FUELS = {
@@ -57,6 +59,12 @@ def clean_text(value: str | None, limit: int = TEXT_MAX) -> str | None:
         return None
     text = " ".join(value.split())
     return text[:limit] or None
+
+
+def has_positive_fuel_tag(tags: dict[str, str]) -> bool:
+    """Any fuel:*=yes, supported or not (fuel:e85, fuel:electricity, fuel:octane …)."""
+    return any(key.startswith("fuel:") and value.strip().lower() == "yes"
+               for key, value in tags.items())
 
 
 def fuel_types(tags: dict[str, str]) -> list[str]:
@@ -89,6 +97,11 @@ def normalize(osm_type: str, osm_id: int, tags: dict[str, str],
         return None, "no_location"
     brand = clean_text(tags.get("brand"))
     fuels, note = fuel_types(tags), None
+    if not fuels and has_positive_fuel_tag(tags):
+        # The source lists fuels, just none the catalog knows (E85 only, electricity only,
+        # a non-standard fuel:octane). Guessing diesel/petrol here would contradict it
+        # (Codex review of cd65676: MOL with only fuel:electricity=yes was found by diesel).
+        return None, "unsupported_fuel_types"
     if not fuels and brand and brand.lower() in CHAIN_FUELS:
         # The assumption never overrides the source: LukOil with fuel:diesel=no gets petrol
         # only, and with both denied it is rejected as no_fuel_types (Codex review of 0b919d2).

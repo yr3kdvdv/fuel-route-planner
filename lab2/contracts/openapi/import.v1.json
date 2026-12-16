@@ -287,12 +287,12 @@
               },
               "invalid": {
                 "type": "integer",
-                "description": "Отклонено нормализацией.",
+                "description": "Отклонено нормализацией: no_fuel_types, unsupported_fuel_types, relation_unsupported, no_location.",
                 "minimum": 0
               },
               "fuel_inferred": {
                 "type": "integer",
-                "description": "Приняты без fuel:*=yes: бензин и/или дизель выведены по известной сети; явное fuel:diesel=no или fuel:octane_95=no не переопределяется.",
+                "description": "Приняты без единого fuel:*=yes (в том числе неподдерживаемого): бензин и/или дизель выведены по известной сети; явное fuel:diesel=no или fuel:octane_95=no не переопределяется.",
                 "minimum": 0
               },
               "delivered": {

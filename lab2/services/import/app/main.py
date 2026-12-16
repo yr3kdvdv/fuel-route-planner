@@ -93,10 +93,11 @@ class Stats(BaseModel):
     created: Count = Field(description="Новых станций.")
     updated: Count = Field(description="Изменённых.")
     unchanged: Count = Field(description="Без изменений.")
-    invalid: Count = Field(description="Отклонено нормализацией.")
+    invalid: Count = Field(description=(
+        "Отклонено нормализацией: no_fuel_types, unsupported_fuel_types, relation_unsupported, no_location."))
     fuel_inferred: Count = Field(description=(
-        "Приняты без fuel:*=yes: бензин и/или дизель выведены по известной сети; явное "
-        "fuel:diesel=no или fuel:octane_95=no не переопределяется."))
+        "Приняты без единого fuel:*=yes (в том числе неподдерживаемого): бензин и/или дизель "
+        "выведены по известной сети; явное fuel:diesel=no или fuel:octane_95=no не переопределяется."))
     deleted: Count = Field(description="Пропали из выгрузки региона и удаляются из catalog.")
     delivered: Count = Field(description="Передано в catalog в последней попытке (станции и удаления).")
 
