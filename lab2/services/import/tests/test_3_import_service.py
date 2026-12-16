@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 
-from conftest import (CLIENT_SECRET, IMPORT_DIR, REGION, Auth, Service, import_env,
+from conftest import (CLIENT_SECRET, IMPORT_DIR, REGION, Service, import_env, import_rows,
                       run_import, start_import)
 
 FIELDS = {"timestamp", "service", "level", "request_id", "message"}
@@ -53,21 +53,37 @@ def test_only_admin_may_start_or_read_imports(importer, tokens, contract, who, s
     ({"region": REGION}, 422, "validation_failed", "source"),
     ({"region": REGION, "source": "geofabrik", "source_url": "https://evil.example/x.osm.pbf"},
      422, "validation_failed", "source_url"),
+    ({"region": REGION, "source": "geofabrik", "source_url": None}, 400, "bad_request", "source_url"),
+    ({"region": REGION, "source": "geofabrik", "source_url": ""}, 422, "validation_failed", "source_url"),
     ({"region": REGION, "source": "geofabrik", "extra": 1}, 400, "unknown_field", "extra"),
     ({"region": 5, "source": "geofabrik"}, 400, "bad_request", "region"),
 ])
 def test_bad_input(importer, tokens, contract, body, status, code, field):
+    jobs_before = import_rows("SELECT count(*) FROM import_jobs")[0][0]
     resp = importer.request("POST", "/v1/imports", token=tokens["admin"], body=body)
     assert (resp.status, resp.code) == (status, code), resp.text
+    assert import_rows("SELECT count(*) FROM import_jobs")[0][0] == jobs_before  # no job created
     assert field in [e["field"] for e in resp.json.get("errors", [])]
     assert not list(contract("/v1/imports", "POST", status).iter_errors(resp.json))
 
 
 def test_source_url_outside_the_base_is_refused_even_with_the_same_prefix(importer, tokens, stubs):
     base = stubs["source"].base
+    jobs_before = import_rows("SELECT count(*) FROM import_jobs")[0][0]
     for url in (base + "../etc/passwd.osm.pbf", base + f"{REGION}/file.txt"):
         resp = start_import(importer, tokens["admin"], source_url=url)
         assert (resp.status, resp.json["errors"][0]["code"]) == (422, "source_not_allowed"), url
+    assert import_rows("SELECT count(*) FROM import_jobs")[0][0] == jobs_before
+
+
+def test_absent_source_url_means_the_default_address(importer, tokens, stubs):
+    resp = start_import(importer, tokens["admin"])
+    assert resp.status == 202
+    (url,) = import_rows("SELECT source_url FROM import_jobs WHERE import_id = %s",
+                         (resp.json["import_id"],))[0]
+    assert url == f"{stubs['source'].base}{REGION}/{REGION}-latest.osm.pbf"
+    from conftest import wait_job
+    assert wait_job(importer, tokens["admin"], resp.json["import_id"])["status"] == "succeeded"
 
 
 def test_malformed_json_is_400(importer, tokens):

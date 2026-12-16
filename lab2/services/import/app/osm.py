@@ -14,8 +14,8 @@ What one station becomes (the catalog batch item, catalog.v1.json):
 * brand      brand tag, spaces collapsed, or null. Operator (the company) is not a brand.
 * fuel_types fuel:* = yes mapped to petrol / diesel / lpg / cng, sorted, without duplicates.
              No fuel:* = yes at all (79 % of Romanian stations, romania-261214) and the brand
-             is a known full-service chain (CHAIN_FUELS) → ["diesel", "petrol"], counted as
-             fuel_inferred. This is an assumption chosen by the student on 2026-12-15 to keep
+             is a known full-service chain (CHAIN_FUELS) → ["diesel", "petrol"] minus every
+             type the source denies (fuel:diesel=no), counted as fuel_inferred. This is an assumption chosen by the student on 2026-12-15 to keep
              the map usable; LPG and CNG are never assumed. Otherwise rejected as
              "no_fuel_types": the catalog and planner need a fuel type.
 * opening_hours  the OSM string with spaces collapsed, or null ("график неизвестен").
@@ -66,6 +66,17 @@ def fuel_types(tags: dict[str, str]) -> list[str]:
     return sorted(found)
 
 
+# An assumed fuel is dropped when the source denies its main grade. Narrow on purpose:
+# fuel:HGV_diesel=no (no truck pump) or fuel:octane_98=no say nothing about car diesel or 95.
+DENY_KEYS = {"diesel": "fuel:diesel", "petrol": "fuel:octane_95"}
+
+
+def denied_fuels(tags: dict[str, str]) -> set[str]:
+    """Fuel types the source explicitly denies (fuel:diesel=no): never assumed."""
+    return {fuel for fuel, key in DENY_KEYS.items()
+            if tags.get(key, "").strip().lower() == "no"}
+
+
 def normalize(osm_type: str, osm_id: int, tags: dict[str, str],
               location: tuple[float, float] | None, tz: str) -> tuple[dict | None, str | None]:
     """One OSM object → (catalog batch item, None | "fuel_inferred") or (None, rejection reason)."""
@@ -79,7 +90,11 @@ def normalize(osm_type: str, osm_id: int, tags: dict[str, str],
     brand = clean_text(tags.get("brand"))
     fuels, note = fuel_types(tags), None
     if not fuels and brand and brand.lower() in CHAIN_FUELS:
-        fuels, note = list(CHAIN_FUELS[brand.lower()]), "fuel_inferred"
+        # The assumption never overrides the source: LukOil with fuel:diesel=no gets petrol
+        # only, and with both denied it is rejected as no_fuel_types (Codex review of 0b919d2).
+        denied = denied_fuels(tags)
+        fuels = [f for f in CHAIN_FUELS[brand.lower()] if f not in denied]
+        note = "fuel_inferred" if fuels else None
     if not fuels:
         return None, "no_fuel_types"
     return {

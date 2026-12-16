@@ -2,6 +2,9 @@
 """B1 + B2 smoke: access, isolation, readiness, the station catalog and the import API through
 the real gateway and processes. A real OSM download is not started here (335 MB from
 Geofabrik on every CI run); the import itself is tested by make test and by hand (README).
+Precondition: a clean state (make clean && make up, as in CI). CT5, CT6 and CT16 compare exact
+lists of the ten test stations around Iasi; after a real OSM import real stations are there too
+and those checks fail by design: run the smoke on a fresh compose project instead.
 
 Runs on the host with the standard library only (Python 3.9+). Prints statuses and
 anonymised IDs, never tokens or passwords. Exit code 1 if any check fails.

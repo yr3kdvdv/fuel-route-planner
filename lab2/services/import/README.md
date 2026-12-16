@@ -8,7 +8,7 @@
 
 | Операция | Кто | Суть |
 |---|---|---|
-| `POST /v1/imports` `{"region": "romania", "source": "geofabrik"}` | роль `admin` через шлюз | 202 задание `queued`. 409 `import_in_progress`, если задание региона уже `queued` или `running`. 422 `validation_failed`: регион не настроен (`unknown_region`) или `source_url` вне источника (`source_not_allowed`) |
+| `POST /v1/imports` `{"region": "romania", "source": "geofabrik"}` | роль `admin` через шлюз | 202 задание `queued`. Без `source_url` — адрес по умолчанию; `"source_url": null` — 400 `bad_request`, `""` — 422 `validation_failed`, задание не создаётся. 409 `import_in_progress`, если задание региона уже `queued` или `running`. 422 `validation_failed`: регион не настроен (`unknown_region`) или `source_url` вне источника (`source_not_allowed`) |
 | `GET /v1/imports/{import_id}` | роль `admin` через шлюз | статус, статистика, происхождение данных; нет задания или id не UUID → 404 `import_not_found` |
 | `GET /health`, `GET /ready`, `GET /openapi.json` | внутренняя сеть | `/ready` зависит **только** от `import_db`: отказ каталога — состояние задания, а не неготовность сервиса |
 
@@ -29,7 +29,7 @@ queued → running ─┬→ succeeded         каталог ответил 200
 | `stats.created / updated / unchanged` | сравнение с прошлым состоянием региона в `import_db` по хешу нормализованной станции |
 | `stats.deleted` | станции региона, пропавшие из выгрузки: уходят в каталог как удаления |
 | `stats.invalid` | отклонены: нет ни топлива, ни известной сети (`no_fuel_types`), relation (`relation_unsupported`) |
-| `stats.fuel_inferred` | приняты без тегов `fuel:*`: бензин и дизель выведены по известной сети |
+| `stats.fuel_inferred` | приняты без `fuel:*=yes`: бензин и/или дизель выведены по известной сети, явное `=no` не переопределяется |
 | `stats.delivered` | передано каталогу в последней попытке |
 | `source_checksum` | SHA-256 скачанного файла |
 | `dataset` | источник, адрес после перенаправлений, версия, дата данных, лицензия `ODbL-1.0`, атрибуция «© OpenStreetMap contributors», размер, `test_data` |
@@ -45,7 +45,7 @@ queued → running ─┬→ succeeded         каталог ответил 200
 | `location` | node: координаты; way: среднее различных узлов контура; WGS 84, 7 знаков |
 | `name` | `name` → `brand` → «АЗС» |
 | `brand` | тег `brand` без лишних пробелов или `null`; `operator` сетью не считается |
-| `fuel_types` | `fuel:*=yes` → `petrol` (octane_80…102, e5, e10), `diesel` (diesel, HGV_diesel, GTL_diesel), `lpg`, `cng`; без повторов, по алфавиту. Нет ни одного `fuel:*=yes` и сеть известна (Petrom, OMV, Rompetrol, Lukoil, MOL, SOCAR, Gazprom, Oscar, Shell, Aral, Eni) → `["diesel", "petrol"]` и `fuel_inferred` |
+| `fuel_types` | `fuel:*=yes` → `petrol` (octane_80…102, e5, e10), `diesel` (diesel, HGV_diesel, GTL_diesel), `lpg`, `cng`; без повторов, по алфавиту. Нет ни одного `fuel:*=yes` и сеть известна (Petrom, OMV, Rompetrol, Lukoil, MOL, SOCAR, Gazprom, Oscar, Shell, Aral, Eni) → `["diesel", "petrol"]` и `fuel_inferred`, **кроме явно запрещённого источником**: `fuel:diesel=no` убирает дизель, `fuel:octane_95=no` убирает бензин, оба → `no_fuel_types`. `fuel:HGV_diesel=no` (нет колонки для грузовиков) дизель для легковых не запрещает |
 | `opening_hours` | строка OSM без лишних пробелов или `null` («график неизвестен») |
 | `timezone` | IANA-зона региона из `IMPORT_REGIONS` |
 

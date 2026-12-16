@@ -79,10 +79,12 @@ class ImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     region: Region
     source: Literal["geofabrik"]
-    source_url: Annotated[str | None, WithJsonSchema(
-        {"type": "string", "format": "uri",
-         "description": "URL выгрузки .osm.pbf. Только внутри IMPORT_SOURCE_BASE; по умолчанию "
-                        "<IMPORT_SOURCE_BASE><region>/<region>-latest.osm.pbf."})] = None
+    # Absent → default URL. null is a type error (400), "" a value error (422): neither may
+    # silently mean "absent" (Codex review of 0b919d2). The default None is never validated.
+    source_url: Annotated[str, Field(min_length=1), WithJsonSchema(
+        {"type": "string", "format": "uri", "minLength": 1,
+         "description": "URL выгрузки .osm.pbf внутри IMPORT_SOURCE_BASE. Не передано — "
+                        "<IMPORT_SOURCE_BASE><region>/<region>-latest.osm.pbf; null — 400; \"\" — 422."})] = None
 
 
 class Stats(BaseModel):
@@ -93,7 +95,8 @@ class Stats(BaseModel):
     unchanged: Count = Field(description="Без изменений.")
     invalid: Count = Field(description="Отклонено нормализацией.")
     fuel_inferred: Count = Field(description=(
-        "Приняты без тегов fuel:*: топливо (бензин и дизель) выведено по известной сети."))
+        "Приняты без fuel:*=yes: бензин и/или дизель выведены по известной сети; явное "
+        "fuel:diesel=no или fuel:octane_95=no не переопределяется."))
     deleted: Count = Field(description="Пропали из выгрузки региона и удаляются из catalog.")
     delivered: Count = Field(description="Передано в catalog в последней попытке (станции и удаления).")
 
@@ -167,7 +170,8 @@ def create_import(body: ImportRequest, request: Request, who: Principal = Depend
     if body.region not in CONFIG.regions:
         raise ProblemError(422, "validation_failed", "Регион не настроен для импорта.",
                            errors=[{"field": "region", "code": "unknown_region"}])
-    url = body.source_url or CONFIG.default_url(body.region)
+    given = "source_url" in body.model_fields_set
+    url = body.source_url if given else CONFIG.default_url(body.region)
     if not CONFIG.url_allowed(url):
         raise ProblemError(422, "validation_failed",
                            "Адрес выгрузки должен быть .osm.pbf внутри разрешённого источника.",

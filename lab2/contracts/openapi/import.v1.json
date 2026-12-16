@@ -90,8 +90,9 @@
                   },
                   "source_url": {
                     "type": "string",
-                    "description": "URL выгрузки .osm.pbf. Только внутри настроенного источника (IMPORT_SOURCE_BASE), иначе 422; по умолчанию <IMPORT_SOURCE_BASE><region>/<region>-latest.osm.pbf. Перенаправления тоже проверяются.",
-                    "format": "uri"
+                    "description": "URL выгрузки .osm.pbf. Поле не передано — <IMPORT_SOURCE_BASE><region>/<region>-latest.osm.pbf. null — 400 bad_request, пустая строка — 422 validation_failed; адрес вне настроенного источника (IMPORT_SOURCE_BASE) — 422 source_not_allowed. Перенаправления тоже проверяются.",
+                    "format": "uri",
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -291,7 +292,7 @@
               },
               "fuel_inferred": {
                 "type": "integer",
-                "description": "Приняты без тегов fuel:*: топливо (бензин и дизель) выведено по известной сети.",
+                "description": "Приняты без fuel:*=yes: бензин и/или дизель выведены по известной сети; явное fuel:diesel=no или fuel:octane_95=no не переопределяется.",
                 "minimum": 0
               },
               "delivered": {

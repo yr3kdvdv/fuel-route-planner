@@ -338,7 +338,8 @@ def tokens():
 def import_env(stubs, **overrides) -> dict:
     env = {
         "DATABASE_URL": IMPORT_DB, "JWKS_URL": stubs["auth"] + "/jwks.json",
-        "IMPORT_REGIONS": f"{REGION}=Europe/Bucharest,test-other=Europe/Bucharest",
+        "IMPORT_REGIONS": f"{REGION}=Europe/Bucharest,test-other=Europe/Bucharest,"
+                          "test-neg=Europe/Bucharest",
         "IMPORT_SOURCE_BASE": stubs["source"].base, "CATALOG_URL": stubs["proxy"],
         "AUTH_TOKEN_URL": stubs["auth"] + "/internal/v1/auth/service-token",
         "IMPORT_CLIENT_ID": "svc:import", "IMPORT_CLIENT_SECRET": CLIENT_SECRET,
