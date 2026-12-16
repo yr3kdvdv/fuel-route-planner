@@ -11,18 +11,27 @@ rounded value, for showing to the driver.
     range_m           = max(0, fuel_l − reserve_l) × 100 000 / consumption_l_per_100km
     fuel_at_arrival_l = fuel_l − distance_m × consumption_l_per_100km / 100 000
     reachable         = fuel_at_arrival_l ≥ reserve_l
+
+JSON numbers in request bodies are parsed as Decimal, not float, so 200000.00000000001 m
+stays above 200 000 m (a float would round it to 200000.0 and call it reachable). A number
+literal longer than 40 characters or outside 1e±30 is refused with 400 before any
+arithmetic: it cannot be a real tank, distance or consumption, and it would make the exact
+arithmetic expensive.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 import uuid
 from decimal import Decimal
 from fractions import Fraction
 from typing import Annotated, Literal
 
 from fastapi import Depends, Query, Request
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema, model_validator
 from pydantic_core import PydanticCustomError
 
 from frp_platform.app import create_app
@@ -35,6 +44,51 @@ log = logging.getLogger("vehicle")
 settings = Settings.from_env(needs_database=True)
 app = create_app(settings, title="vehicle · профиль авто и запас хода",
                  not_found_code="vehicle_not_found")
+
+MAX_NUMBER_CHARS, MAX_EXPONENT = 40, 30
+
+
+def _bad_number(text: str) -> json.JSONDecodeError:
+    # JSONDecodeError → FastAPI reports json_invalid → 400 bad_request (template rules).
+    return json.JSONDecodeError("number out of the supported range", text, 0)
+
+
+def _json_decimal(text: str) -> Decimal:
+    if len(text) > MAX_NUMBER_CHARS:
+        raise _bad_number(text)
+    value = Decimal(text)
+    if abs(value.adjusted()) > MAX_EXPONENT:
+        raise _bad_number(text)
+    return value
+
+
+def _json_int(text: str) -> int:
+    if len(text.lstrip("-")) > MAX_EXPONENT:
+        raise _bad_number(text)
+    return int(text)
+
+
+class _ExactJsonRequest(Request):
+    async def json(self):
+        if not hasattr(self, "_json"):
+            self._json = json.loads(await self.body(), parse_float=_json_decimal,
+                                    parse_int=_json_int)
+        return self._json
+
+
+class ExactJsonRoute(APIRoute):
+    """Business routes read JSON bodies with Decimal numbers (see the module docstring)."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def exact_handler(request: Request):
+            return await handler(_ExactJsonRequest(request.scope, request.receive))
+
+        return exact_handler
+
+
+app.router.route_class = ExactJsonRoute  # routes below; /health and /ready have no body
 
 service_bearer_scheme = HTTPBearer(scheme_name="serviceBearer", auto_error=False,
                                    description="Сервисный JWT (sub = svc:<имя>, aud = internal).")
@@ -58,7 +112,29 @@ FUEL_INPUT_SCHEMA = {
          "properties": {"full_tank": {"const": True}}, "required": ["full_tank"]},
     ],
 }
-Uuid = Annotated[uuid.UUID, WithJsonSchema(UUID_SCHEMA)]
+UUID_RE = re.compile(UUID_SCHEMA["pattern"])
+
+
+def _uuid_text(value):
+    # Contract Uuid is a lower-case hyphenated string. Pydantic alone would also take
+    # "ABC…", 32 hex digits without hyphens or "{…}": all of them are format errors (400).
+    if not isinstance(value, str):
+        raise PydanticCustomError("uuid_type", "Input should be a UUID string")
+    if not UUID_RE.fullmatch(value):
+        raise PydanticCustomError("uuid_parsing", "Input should be a lower-case UUID")
+    return value
+
+
+def _json_true(value):
+    # Literal[True] alone accepts 1 (1 == True). Only the JSON literal true is full_tank;
+    # false stays a value error (422), any other type is a type error (400).
+    if not isinstance(value, bool):
+        raise PydanticCustomError("bool_type", "Input should be a JSON boolean")
+    return value
+
+
+Uuid = Annotated[uuid.UUID, WithJsonSchema(UUID_SCHEMA)]            # responses
+UuidIn = Annotated[uuid.UUID, BeforeValidator(_uuid_text), WithJsonSchema(UUID_SCHEMA)]
 Tank = json_number(gt=0, le=500, description="Литры, объём бака.")
 Consumption = json_number(gt=0, le=100, description="Литры на 100 км.")
 Label = Annotated[str, Field(max_length=80)]
@@ -96,6 +172,7 @@ class ModelList(BaseModel):
     models: list[ModelOut]
 
 
+MODEL_PARAMS = {"make", "model", "year"}
 MODEL_COLUMNS = "model_id, make, model, year, engine, fuel_type, tank_l, consumption_l_per_100km"
 
 
@@ -107,10 +184,19 @@ def _model(row) -> ModelOut:
 
 @app.get("/v1/vehicle-models", response_model=ModelList, tags=["vehicle"],
          summary="Справочник модификаций: марка, модель, год → двигатели с паспортными данными",
-         responses=problem_responses(401, 503))
+         responses=problem_responses(400, 401, 422, 503))
 def list_models(request: Request, make: str | None = None, model: str | None = None,
                 year: Annotated[int | None, Query(ge=1950, le=2100)] = None,
                 who: Principal = Depends(user_principal)) -> ModelList:
+    names = [name for name, _ in request.query_params.multi_items()]
+    unknown = sorted(set(names) - MODEL_PARAMS)
+    if unknown:  # ?yaer=2020 must not silently return the whole catalogue
+        raise ProblemError(400, "unknown_field", "В запросе есть неизвестный параметр.",
+                           errors=[{"field": n, "code": "extra_forbidden"} for n in unknown])
+    repeated = sorted({n for n in names if names.count(n) > 1})
+    if repeated:
+        raise ProblemError(400, "bad_request", "Параметр указан несколько раз.",
+                           errors=[{"field": n, "code": "repeated"} for n in repeated])
     # Case-insensitive exact match; the engine is chosen from the answer (each item is one
     # engine), then its model_id goes into POST /v1/vehicles.
     where, args = [], []
@@ -136,7 +222,7 @@ class VehicleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"anyOf": [
         {"required": ["model_id"]},
         {"required": list(CAR_FIELDS)}]})
-    model_id: Uuid = None
+    model_id: UuidIn = None
     label: Label = None
     fuel_type: FuelType = None
     tank_l: Tank = None
@@ -286,7 +372,7 @@ class FuelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fuel_l: json_number(ge=0, description="Литры.") = None
     fuel_pct: json_number(ge=0, le=100, description="Проценты бака 0–100.") = None
-    full_tank: Literal[True] = None
+    full_tank: Annotated[Literal[True], BeforeValidator(_json_true)] = None
 
     @model_validator(mode="after")
     def exactly_one(self):
@@ -306,7 +392,7 @@ class RangeIn(BaseModel):
             {"required": ["vehicle_id"],
              "properties": {"fuel_type": False, "tank_l": False, "consumption_l_per_100km": False}},
             {"required": list(CAR_FIELDS), "properties": {"vehicle_id": False}}]})
-    vehicle_id: Uuid = None
+    vehicle_id: UuidIn = None
     reserve_l: json_number(ge=0, description="Литры резерва.")
     fuel: Annotated[FuelIn, WithJsonSchema(FUEL_INPUT_SCHEMA)]
     distances_m: list[json_number(ge=0, description="Метры по дороге.")]

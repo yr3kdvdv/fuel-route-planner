@@ -207,3 +207,30 @@ def test_profile_and_corrections_survive_restart(migrated, jwks_url, tokens):
         assert rng.json["range_m"] == pytest.approx((logan["tank_l"] - 5) * 100000 / 6.2, rel=1e-12)
     finally:
         second.stop()
+
+
+# --- regressions from the Codex review of eda611c ----------------------------------------
+
+@pytest.mark.parametrize("query,status,code", [
+    ("?yaer=2020", 400, "unknown_field"),          # was 200 with all 55 rows
+    ("?make=Dacia&engine=1.5", 400, "unknown_field"),
+    ("?year=abc", 400, "bad_request"),
+    ("?year=2020&year=2021", 400, "bad_request"),
+    ("?year=1949", 422, "validation_failed"),
+    ("?year=2101", 422, "validation_failed"),
+    ("?year=1950", 200, None),
+])
+def test_models_query_errors_are_in_the_contract(vehicle, tokens, contract, query, status, code):
+    resp = vehicle.request("GET", "/v1/vehicle-models" + query, token=tokens["a"])
+    assert (resp.status, resp.code) == (status, code), resp.text
+    assert_contract(contract, "/v1/vehicle-models", "get", resp)
+    if status == 200:
+        assert resp.json == {"models": []}
+
+
+def test_model_id_must_be_contract_uuid(vehicle, tokens, contract):
+    mid = models(vehicle, tokens, "?make=Dacia&model=Logan&year=2020").json["models"][0]["model_id"]
+    for bad in (mid.upper(), mid.replace("-", "")):
+        resp = vehicle.request("POST", "/v1/vehicles", token=tokens["a"], body={"model_id": bad})
+        assert (resp.status, resp.code) == (400, "bad_request"), resp.text
+        assert_contract(contract, "/v1/vehicles", "post", resp)

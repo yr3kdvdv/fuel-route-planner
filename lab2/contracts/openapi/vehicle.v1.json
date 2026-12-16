@@ -130,13 +130,20 @@
               }
             }
           },
+          "400": {
+            "$ref": "common.v1.json#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "common.v1.json#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
           },
           "503": {
             "$ref": "common.v1.json#/components/responses/ServiceUnavailable"
           }
-        }
+        },
+        "description": "Фильтры сравниваются без учёта регистра; двигатель выбирается из ответа. Неизвестный или повторённый параметр, не целый year — 400; year вне 1950–2100 — 422."
       }
     },
     "/v1/vehicles": {

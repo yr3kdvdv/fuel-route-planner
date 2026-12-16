@@ -149,3 +149,65 @@ def test_rejected_with_400(vehicle, tokens, contract, name, body, code):
 def test_not_json_is_400(vehicle, tokens):
     resp = vehicle.request("POST", "/v1/range", token=tokens["a"], raw=b"{fuel")
     assert (resp.status, resp.code) == (400, "bad_request")
+
+
+# --- regressions from the Codex review of eda611c ----------------------------------------
+
+@pytest.mark.parametrize("value,status,code", [
+    ("true", 200, None),
+    ("1", 400, "bad_request"),          # was 200 "full tank" before the fix (1 == True)
+    ("1.0", 400, "bad_request"),
+    ('"true"', 400, "bad_request"),
+    ("false", 422, "validation_failed"),
+])
+def test_full_tank_only_json_true(vehicle, tokens, contract, value, status, code):
+    raw = ('{"fuel_type":"petrol","tank_l":50,"consumption_l_per_100km":7,"reserve_l":5,'
+           '"fuel":{"full_tank":%s},"distances_m":[]}' % value).encode()
+    resp = vehicle.request("POST", "/v1/range", token=tokens["a"], raw=raw)
+    assert (resp.status, resp.code) == (status, code), resp.text
+    assert_contract(contract, "/v1/range", "post", resp)
+
+
+def raw_range(vehicle, tokens, fuel_l: str, distance: str):
+    raw = ('{"fuel_type":"petrol","tank_l":50,"consumption_l_per_100km":7,"reserve_l":5,'
+           '"fuel":{"fuel_l":%s},"distances_m":[%s]}' % (fuel_l, distance)).encode()
+    return vehicle.request("POST", "/v1/range", token=tokens["a"], raw=raw)
+
+
+@pytest.mark.parametrize("fuel_l,distance,reachable", [
+    ("19", "200000", True),
+    ("19", "200000.00000000001", False),       # float would read 200000.0 → true (Codex #4)
+    ("19", "200000.000000000000000000001", False),
+    ("19", "2e5", True),
+    ("19", "2.00000000000001E5", False),
+    ("19.000000000000001", "200000.00000000001", True),   # 14.000000000000001 L over reserve
+    ("18.99999999999999999", "200000", False),
+])
+def test_decimal_precision_of_the_request_is_kept(vehicle, tokens, contract, fuel_l, distance,
+                                                  reachable):
+    resp = raw_range(vehicle, tokens, fuel_l, distance)
+    assert resp.status == 200, resp.text
+    assert_contract(contract, "/v1/range", "post", resp)
+    assert resp.json["arrivals"][0]["reachable"] is reachable, (fuel_l, distance, resp.json)
+
+
+@pytest.mark.parametrize("distance", ["1e31", "1e-31", "1" * 31, "0." + "0" * 39 + "1",
+                                      "1e999999999"])
+def test_numbers_outside_supported_range_are_400(vehicle, tokens, distance):
+    resp = raw_range(vehicle, tokens, "19", distance)
+    assert (resp.status, resp.code) == (400, "bad_request"), resp.text
+
+
+def test_large_but_supported_distance(vehicle, tokens):
+    resp = raw_range(vehicle, tokens, "19", "1e30")
+    assert resp.status == 200 and resp.json["arrivals"][0]["reachable"] is False
+
+
+@pytest.mark.parametrize("vid", ["5C6D7E8F-9A0B-4C1D-8E2F-3A4B5C6D7E80",
+                                 "5c6d7e8f9a0b4c1d8e2f3a4b5c6d7e80",
+                                 "{5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e80}", 42])
+def test_vehicle_id_must_be_contract_uuid(vehicle, tokens, contract, vid):
+    resp = vehicle.request("POST", "/v1/range", token=tokens["a"], body={
+        "vehicle_id": vid, "reserve_l": 5, "fuel": {"fuel_l": 25}, "distances_m": []})
+    assert (resp.status, resp.code) == (400, "bad_request"), resp.text
+    assert_contract(contract, "/v1/range", "post", resp)
