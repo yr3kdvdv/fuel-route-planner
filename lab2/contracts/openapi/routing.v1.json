@@ -102,6 +102,9 @@
           "401": {
             "$ref": "common.v1.json#/components/responses/Unauthorized"
           },
+          "422": {
+            "$ref": "common.v1.json#/components/responses/Unprocessable"
+          },
           "502": {
             "$ref": "common.v1.json#/components/responses/BadGateway"
           },

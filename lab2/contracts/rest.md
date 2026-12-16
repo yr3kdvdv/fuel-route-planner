@@ -42,10 +42,10 @@ Planner запрашивает коридор **без** фильтра топл
 
 | Метод и путь | Кто | Вход | Выход | Ошибки |
 |---|---|---|---|---|
-| `POST /internal/v1/routes` | внутренний (planner) | `{"origin": {lat, lon}, "destination": {lat, lon}}` | 200 `{"distance_m", "duration_s", "geometry": GeoJSON LineString}` | 404 `code=no_route` (точка вне графа или нет связи); 502 ошибка OSRM; 504 таймаут OSRM |
-| `POST /internal/v1/detours` | внутренний (planner) | `{"origin", "destination", "stations": [{"station_id", "location"}]}` (≤ 25 станций) | 200 `{"base": {"distance_m", "duration_s"}, "results": [{"station_id", "status": "ok|no_route|error|timeout", "distance_to_station_m", "duration_to_station_s", "distance_via_station_m", "duration_via_station_s", "detour_s"}]}` | 422; 502; 504 |
+| `POST /internal/v1/routes` | внутренний (planner) | `{"origin": {lat, lon}, "destination": {lat, lon}}` | 200 `{"distance_m", "duration_s", "geometry": GeoJSON LineString}` | 404 `code=no_route` (точка вне графа или нет связи); 422 `validation_failed` (координаты вне диапазона, нет поля); 502 `osrm_error`; 504 `osrm_timeout` |
+| `POST /internal/v1/detours` | внутренний (planner) | `{"origin", "destination", "stations": [{"station_id", "location"}]}` (≤ 25 станций) | 200 `{"base": {"distance_m", "duration_s"}, "results": [{"station_id", "status": "ok|no_route|error|timeout", "distance_to_station_m", "duration_to_station_s", "distance_via_station_m", "duration_via_station_s", "detour_s"}]}` | 422 `validation_failed` (0 или > 25 станций, повтор `station_id`) или `no_route` базового пути; 502 `osrm_error` / 504 `osrm_timeout` — отказ базового пути. Отказ по одной станции — 200 и её `status` |
 
-`detour_s = duration_via_station_s − base.duration_s` — разница двух маршрутов от одной точки до одного финиша. Оба значения возвращаются, чтобы проверка была воспроизводимой. Пример — [detours-post-180-193.json](examples/detours-post-180-193.json).
+`detour_s = duration_via_station_s − base.duration_s` — разница двух маршрутов от одной точки до одного финиша. Оба значения возвращаются, чтобы проверка была воспроизводимой. Маршрут через станцию — один запрос к OSRM с точками старт; станция; финиш: первый участок (`legs[0]`) даёт `*_to_station_*`, итог — `*_via_station_*`. Числа не округляются; `detour_s` считается по десятичной записи JSON-чисел OSRM (11580.3 − 10800.1 = 780.2). Точка дальше `ROUTING_MAX_SNAP_M` (1000 м) от дороги — вне графа, `no_route`. Пример — [detours-post-180-193.json](examples/detours-post-180-193.json).
 
 Проверки: `GET /health`, `GET /ready`.
 

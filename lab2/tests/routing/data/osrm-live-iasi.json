@@ -1,0 +1,52 @@
+{
+ "description": "Вход отдельного прогона routing с настоящим OSRM (make routing-osrm). Координаты АЗС — объекты amenity=fuel из выгрузки Geofabrik romania-latest.osm.pbf (данные на 2026-12-14T21:21:21Z), © участники OpenStreetMap, ODbL-1.0. Чисел ответа здесь нет: их даёт OSRM.",
+ "graph": {
+  "region": "iasi-bbox 26.50,46.60,28.20,47.65",
+  "profile": "car.lua",
+  "algorithm": "mld"
+ },
+ "trip": {
+  "name": "Яссы → Васлуй (север уезда)",
+  "origin": {
+   "lat": 47.1585,
+   "lon": 27.6014
+  },
+  "destination": {
+   "lat": 46.6407,
+   "lon": 27.7276
+  }
+ },
+ "stations": [
+  {
+   "station_id": "st-node-11266317758",
+   "name": "Rompetrol",
+   "location": {
+    "lat": 46.6470609,
+    "lon": 27.7100999
+   }
+  },
+  {
+   "station_id": "st-node-614927317",
+   "name": "Helios (GPL)",
+   "location": {
+    "lat": 47.1365929,
+    "lon": 27.5745019
+   }
+  },
+  {
+   "station_id": "st-node-358063604",
+   "name": "MOL",
+   "location": {
+    "lat": 47.1394666,
+    "lon": 27.5793093
+   }
+  }
+ ],
+ "outside_graph": {
+  "name": "Бухарест, вне графа",
+  "point": {
+   "lat": 44.4268,
+   "lon": 26.1025
+  }
+ }
+}
