@@ -191,8 +191,9 @@ def test_decimal_precision_of_the_request_is_kept(vehicle, tokens, contract, fue
     assert resp.json["arrivals"][0]["reachable"] is reachable, (fuel_l, distance, resp.json)
 
 
-@pytest.mark.parametrize("distance", ["1e31", "1e-31", "1" * 31, "0." + "0" * 39 + "1",
-                                      "1e999999999"])
+@pytest.mark.parametrize("distance", ["1e31", "1.0e31", "1" + "0" * 31, "1" * 32, "1e-31",
+                                      "0." + "0" * 39 + "1", "1e999999999",
+                                      "1." + "0" * 33 + "1"])   # 35 significant digits
 def test_numbers_outside_supported_range_are_400(vehicle, tokens, distance):
     resp = raw_range(vehicle, tokens, "19", distance)
     assert (resp.status, resp.code) == (400, "bad_request"), resp.text
@@ -211,3 +212,22 @@ def test_vehicle_id_must_be_contract_uuid(vehicle, tokens, contract, vid):
         "vehicle_id": vid, "reserve_l": 5, "fuel": {"fuel_l": 25}, "distances_m": []})
     assert (resp.status, resp.code) == (400, "bad_request"), resp.text
     assert_contract(contract, "/v1/range", "post", resp)
+
+
+# --- regressions from the Codex review of a055afc ----------------------------------------
+
+@pytest.mark.parametrize("spelling", ["1e30", "1.0e30", "1E+30", "1" + "0" * 30,
+                                      "1." + "0" * 60 + "e30"])
+def test_same_value_same_answer_whatever_the_spelling(vehicle, tokens, contract, spelling):
+    """1e30 in any form is inside the range (Codex: 1e30 → 200, 10…0 → 400 before)."""
+    resp = raw_range(vehicle, tokens, "19", spelling)
+    assert resp.status == 200, (spelling, resp.text)
+    assert_contract(contract, "/v1/range", "post", resp)
+    assert resp.json["arrivals"][0] == {"distance_m": 1e30, "fuel_at_arrival_l": -7e25,
+                                        "reachable": False}
+
+
+@pytest.mark.parametrize("spelling", ["0", "0.0", "0e-50", "-0"])
+def test_zero_in_any_form_is_a_valid_distance(vehicle, tokens, spelling):
+    resp = raw_range(vehicle, tokens, "19", spelling)
+    assert resp.status == 200 and resp.json["arrivals"][0]["reachable"] is True, resp.text

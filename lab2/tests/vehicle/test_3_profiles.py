@@ -234,3 +234,23 @@ def test_model_id_must_be_contract_uuid(vehicle, tokens, contract):
         resp = vehicle.request("POST", "/v1/vehicles", token=tokens["a"], body={"model_id": bad})
         assert (resp.status, resp.code) == (400, "bad_request"), resp.text
         assert_contract(contract, "/v1/vehicles", "post", resp)
+
+
+# --- regressions from the Codex review of a055afc ----------------------------------------
+
+def test_path_id_must_be_contract_uuid_and_rejected_patch_changes_nothing(vehicle, tokens, contract):
+    created = vehicle.request("POST", "/v1/vehicles", token=tokens["a"], body=CAR).json
+    vid = created["vehicle_id"]
+    missing = vehicle.request("GET", f"/v1/vehicles/{uuid.uuid4()}", token=tokens["a"]).json
+    strip = lambda j: {k: v for k, v in j.items() if k not in ("request_id", "instance")}
+    for other in (vid.upper(), vid.replace("-", ""), "{" + vid + "}", "urn:uuid:" + vid):
+        got = vehicle.request("GET", f"/v1/vehicles/{other}", token=tokens["a"])
+        assert (got.status, got.code) == (404, "vehicle_not_found"), (other, got.text)
+        assert_contract(contract, "/v1/vehicles/{vehicle_id}", "get", got)
+        assert strip(got.json) == strip(missing)
+        patched = vehicle.request("PATCH", f"/v1/vehicles/{other}", token=tokens["a"],
+                                  body={"tank_l": 44})   # Codex: was 200 and 50 → 44 L
+        assert (patched.status, patched.code) == (404, "vehicle_not_found"), (other, patched.text)
+        assert_contract(contract, "/v1/vehicles/{vehicle_id}", "patch", patched)
+    after = vehicle.request("GET", f"/v1/vehicles/{vid}", token=tokens["a"])
+    assert after.status == 200 and after.json == created and after.json["tank_l"] == 50

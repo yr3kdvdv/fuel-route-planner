@@ -13,10 +13,11 @@ rounded value, for showing to the driver.
     reachable         = fuel_at_arrival_l ≥ reserve_l
 
 JSON numbers in request bodies are parsed as Decimal, not float, so 200000.00000000001 m
-stays above 200 000 m (a float would round it to 200000.0 and call it reachable). A number
-literal longer than 40 characters or outside 1e±30 is refused with 400 before any
-arithmetic: it cannot be a real tank, distance or consumption, and it would make the exact
-arithmetic expensive.
+stays above 200 000 m (a float would round it to 200000.0 and call it reachable). The
+supported range is decided by the value, never by its spelling (1e30, 1.0e30 and
+1000000000000000000000000000000 get the same answer): zero, or 1e-30 ≤ |x| < 1e31 with at
+most 34 significant digits. Anything else is refused with 400 before any arithmetic: it
+cannot be a real tank, distance or consumption, and it would make exact arithmetic expensive.
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ settings = Settings.from_env(needs_database=True)
 app = create_app(settings, title="vehicle · профиль авто и запас хода",
                  not_found_code="vehicle_not_found")
 
-MAX_NUMBER_CHARS, MAX_EXPONENT = 40, 30
+MAX_EXPONENT, MAX_DIGITS = 30, 34
 
 
 def _bad_number(text: str) -> json.JSONDecodeError:
@@ -53,18 +54,24 @@ def _bad_number(text: str) -> json.JSONDecodeError:
     return json.JSONDecodeError("number out of the supported range", text, 0)
 
 
-def _json_decimal(text: str) -> Decimal:
-    if len(text) > MAX_NUMBER_CHARS:
-        raise _bad_number(text)
-    value = Decimal(text)
-    if abs(value.adjusted()) > MAX_EXPONENT:
-        raise _bad_number(text)
+def _supported(text: str) -> Decimal:
+    """One rule for every JSON number literal (integer, fraction or exponent form)."""
+    value = Decimal(text)  # exact; json only hands over valid number literals
+    if value != 0:
+        # Significant digits without trailing zeros (1.000e30 → 1). Not normalize(): it
+        # rounds to the context precision (28 digits) and would hide a 35-digit literal.
+        digits = len("".join(map(str, value.as_tuple().digits)).strip("0"))
+        if abs(value.adjusted()) > MAX_EXPONENT or digits > MAX_DIGITS:
+            raise _bad_number(text)
     return value
 
 
+def _json_decimal(text: str) -> Decimal:
+    return _supported(text)
+
+
 def _json_int(text: str) -> int:
-    if len(text.lstrip("-")) > MAX_EXPONENT:
-        raise _bad_number(text)
+    _supported(text)  # checked before int(): no huge int is ever built
     return int(text)
 
 
@@ -319,10 +326,13 @@ def _owned(conn, vid: uuid.UUID, owner: str, *, lock: bool = False):
 
 
 def _vehicle_uuid(vehicle_id: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(vehicle_id)
-    except ValueError:
+    # Same format as in bodies (common.v1.json Uuid: lower-case, hyphens). The contract has
+    # no 400 for GET, so an id in another spelling names no profile: 404 vehicle_not_found,
+    # the same answer as for an unknown id, for GET and PATCH alike. Nothing is read or
+    # written for it.
+    if not UUID_RE.fullmatch(vehicle_id):
         raise NOT_FOUND
+    return uuid.UUID(vehicle_id)
 
 
 VehicleIdPath = Annotated[str, WithJsonSchema(UUID_SCHEMA)]
