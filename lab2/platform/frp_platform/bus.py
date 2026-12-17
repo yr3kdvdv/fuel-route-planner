@@ -264,15 +264,17 @@ class OutboxRelay:
                 " ORDER BY created_at, event_id LIMIT %s FOR UPDATE SKIP LOCKED", (limit,)).fetchall()
             sent, error = [], None
             for event_id, event_type, key, trip_id, version, rid, body in rows:
+                # the relay thread has no request context: the ids come from the outbox row,
+                # on success and on failure alike (B7 #8, Codex D1)
+                ids = {"event_id": str(event_id), "trip_id": str(trip_id), "route_version": version,
+                       "request_id": str(rid) if rid else "-"}
                 try:
                     pub.publish(key, body.encode(), message_id=str(event_id), event_type=event_type)
                 except (BrokerDown, PublishRejected) as exc:
-                    error = (event_id, type(exc).__name__)
+                    error = (event_id, type(exc).__name__, ids)
                     break
                 sent.append(event_id)
-                log.info(f"event_published {event_type}", extra={
-                    "event_id": str(event_id), "trip_id": str(trip_id), "route_version": version,
-                    "request_id": str(rid) if rid else "-"})
+                log.info(f"event_published {event_type}", extra=ids)
             if sent:
                 conn.execute("UPDATE outbox SET published_at = now(), publish_attempts ="
                              " publish_attempts + 1, last_error = NULL WHERE event_id = ANY(%s)",
@@ -280,8 +282,7 @@ class OutboxRelay:
             if error:
                 conn.execute("UPDATE outbox SET publish_attempts = publish_attempts + 1,"
                              " last_error = %s WHERE event_id = %s", (error[1], error[0]))
-                log.warning("event_not_published", extra={"event_id": str(error[0]),
-                                                          "error_type": error[1]})
+                log.warning("event_not_published", extra={**error[2], "error_type": error[1]})
             return len(sent), error is not None
 
         sent, failed = self.db.run(work, timeout_s=10)

@@ -26,6 +26,8 @@ jobs:
         run: make contracts
       - name: e2e (B6 missed stop through RabbitMQ, planner crash before ACK, late PlanReady)
         run: make e2e
+      - name: faults (B7 routing, database, broker down one at a time; access, request_id, no leaks)
+        run: make faults
       - name: up from a clean state
         run: make env && make up
       - name: smoke (gateway, access, isolation, DB and auth outage)

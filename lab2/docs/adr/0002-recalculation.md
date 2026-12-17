@@ -43,3 +43,7 @@
 - PlanReady v2 пришёл, когда trip ждал v3. Итог: `inbox` (2, `stale_plan_ready`) с одним `event_id`, `plan_applications` только (3, `ready`), `GET` — `awaiting_selection` v3. Поздний PlanReady v2 с новым `event_id` и повтор PlanReady v3 оставили ответ API и строки БД без изменений.
 - routing остановлен: 3 попытки (задержки 1 и 2 с в e2e), в `plan_requests` (4, `failed`, 3, `routing_error`), trip — `replan_failed`. После `POST /replan` v5 применена.
 - Доказано число **применений**: не больше одного на `route_version`. Однократность **вычисления** не обещается: v4 считалась трижды.
+
+**Проверено в B7** (`make faults`, F1 и F3; [tests/faults/run.sh](../../tests/faults/run.sh)):
+- Брокер остановлен: GPS принимается (P3 → 202 `replanning` v2 за 0.004 с), `/ready` trip и planner 200 с `broker=down` (необязательная зависимость), StopMissed v2 ждёт в outbox trip (`last_error=BrokerDown`). Строка `event_not_published` несёт `trip_id`, `route_version`, `request_id` (до исправления — только `event_id`, Codex D1). После старта брокера план применён через 7 с, ровно один раз: `plan_applications` [(2, ready)], `plan_requests` [(2, ready, 1)].
+- routing завис (`docker pause`): `POST /v1/plans` → 504 `routing_timeout` за 3.0 с (предел 3 с, бюджет 8 с), остановлен — 502 `routing_error` за 0.005 с; заголовок называет зависимость, а не «Внутренняя ошибка» (исправлено в B7).

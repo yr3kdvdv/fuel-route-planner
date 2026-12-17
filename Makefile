@@ -10,6 +10,8 @@
 #   make routing-osrm  routing against a real local OSRM graph (prepared by hand, see lab2/docs/routing-graph.md)
 #   make e2e      missed stop through RabbitMQ between separate containers: repeated StopMissed, planner crash
 #                 after COMMIT before ACK, late PlanReady v2 while v3 waits; DB and API compared (B6)
+#   make faults   routing, database and broker stopped one at a time on a stand of its own (frp-faults-*),
+#                 restored after each experiment; access, request_id across services, no leaks (B7)
 #   make check    kit check (tools/check.py), independent of the application
 
 # Docker Desktop on macOS may not put docker in PATH: fall back to the app bundle.
@@ -19,7 +21,7 @@ COMPOSE := $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frp
 export COMPOSE
 PYTHON ?= python3
 
-.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test trip-test routing-osrm e2e contracts check logs ps stats
+.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test trip-test routing-osrm e2e faults contracts check logs ps stats
 
 doctor:
 	@DOCKER="$(DOCKER)" sh lab2/scripts/doctor.sh
@@ -84,6 +86,11 @@ trip-test:
 # (fixed e2e graph), planner, trip — each from its own Dockerfile; faults injected from outside. ~3 min.
 e2e:
 	DOCKER="$(DOCKER)" sh lab2/tests/e2e/run.sh
+
+# Own stand (frp-faults-*, the same containers as e2e): one dependency down at a time, restored and
+# checked after every experiment; containers outside test stands are recorded and must not change. ~4 min.
+faults:
+	DOCKER="$(DOCKER)" sh lab2/tests/faults/run.sh
 
 # Real local OSRM on a graph outside Git (OSRM_DATA_DIR, see lab2/docs/routing-graph.md).
 routing-osrm:

@@ -521,3 +521,99 @@ def test_health_and_ready_schemas_are_the_contract_ones():
                             "checks": {k: v for k, v in common["Ready"]["properties"]["checks"].items()
                                        if k != "description"}}}
         assert extra == {"properties": {"status": {"const": status}}}
+
+
+# --- outbox relay: identifiers in the log when the broker is down (B7 #8, Codex D1) ----------
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+
+class _OutboxConn:
+    """One unpublished StopMissed row; records the UPDATEs the relay sends."""
+
+    def __init__(self, row):
+        self.row, self.updates = row, []
+
+    def execute(self, sql, params=()):
+        if sql.lstrip().startswith("SELECT"):
+            return _Rows([self.row])
+        self.updates.append((sql, params))
+        return _Rows([])
+
+
+class _OutboxDb:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def run(self, fn, timeout_s=None):
+        return fn(self.conn)
+
+
+class _DownPublisher:
+    def publish(self, *a, **kw):
+        from frp_platform.bus import BrokerDown
+        raise BrokerDown("AMQPConnectionError")
+
+    def close(self):
+        pass
+
+
+def test_event_not_published_keeps_trip_id_route_version_and_request_id():
+    """The broker is down: the outage line must still link the event to the trip and to the
+    driver's request, like event_published does (a relay thread has no request context)."""
+    from frp_platform.bus import BrokerDown, OutboxRelay
+    event_id = "6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b"
+    trip_id = "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13"
+    rid = "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+    conn = _OutboxConn((event_id, "StopMissed.v1", "trip.stop_missed.v1", trip_id, 2, rid, "{}"))
+    relay = OutboxRelay(_OutboxDb(conn), "amqp://unused")
+    relay.publisher = _DownPublisher()
+    seen = []
+    handler = logging.Handler()
+    handler.emit = lambda record: seen.append(json.loads(JsonFormatter().format(record)))
+    bus_log = logging.getLogger("frp.bus")
+    bus_log.addHandler(handler)
+    try:
+        with pytest.raises(BrokerDown):
+            relay.once()
+    finally:
+        bus_log.removeHandler(handler)
+    lines = [line for line in seen if line["message"] == "event_not_published"]
+    assert len(lines) == 1, seen
+    line = lines[0]
+    assert line["event_id"] == event_id and line["error_type"] == "BrokerDown"
+    assert line["trip_id"] == trip_id
+    assert line["route_version"] == 2
+    assert line["request_id"] == rid
+    assert any("last_error" in sql for sql, _ in conn.updates)  # the row stays unpublished
+
+
+# --- problem titles of dependency failures (B7 #8, found by make faults) ----------------------
+@pytest.mark.parametrize("status, code, ptype, title", [
+    (504, "routing_timeout", "/v1/problems/dependency-timeout", "Сервис маршрутов не ответил вовремя"),
+    (504, "vehicle_timeout", "/v1/problems/dependency-timeout", "Сервис автомобилей не ответил вовремя"),
+    (504, "partial_dependency_timeout", "/v1/problems/dependency-timeout", "Часть проверок не завершилась вовремя"),
+    (502, "routing_error", "/v1/problems/dependency-error", "Сервис маршрутов ответил ошибкой"),
+    (502, "partial_dependency_failure", "/v1/problems/dependency-error", "Часть проверок завершилась ошибкой"),
+    (409, "version_conflict", "/v1/problems/conflict", "Конфликт состояния"),
+])
+def test_dependency_and_conflict_problems_are_not_internal_errors(status, code, ptype, title):
+    """contracts/README.md section 4 and the OpenAPI example plans-post-routing-timeout-504:
+    /v1/problems/internal ("Внутренняя ошибка") is only 500 internal_error. A routing timeout
+    shown to the driver as an internal error hides that a dependency is down."""
+    from frp_platform.errors import problem_response
+    body = json.loads(problem_response(status, code, "detail", "/v1/plans").body)
+    assert (body["type"], body["title"], body["status"], body["code"]) == (ptype, title, status, code)
+
+
+def test_contract_example_504_matches_the_platform_problem():
+    from frp_platform.errors import problem_response
+    example = json.load(open("/contracts/examples/plans-post-routing-timeout-504.json", encoding="utf-8"))
+    want = example["response"]["body"]
+    body = json.loads(problem_response(504, want["code"], want["detail"], want["instance"]).body)
+    assert {k: body[k] for k in ("type", "title", "status", "detail", "instance", "code")} == \
+        {k: want[k] for k in ("type", "title", "status", "detail", "instance", "code")}
