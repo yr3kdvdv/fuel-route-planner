@@ -603,6 +603,7 @@ async def select_stop(trip_id: TripPath, body: SelectIn, request: Request,
         if plan_state_new["plan_status"] == "no_suitable_stations":
             raise ProblemError(422, "validation_failed", "В новом плане нет вариантов для выбора.")
         _check_plan_start(current, plan_state_new)
+        _check_same_destination(current, plan_state_new)
 
     def work(conn):
         row = _select(conn, trip_id, who.sub, lock=True)
@@ -614,6 +615,10 @@ async def select_stop(trip_id: TripPath, body: SelectIn, request: Request,
             if body.station_id not in {c["station_id"] for c in row["candidates"]}:
                 raise ProblemError(422, "validation_failed", "Станции нет среди вариантов плана.",
                                    errors=[{"field": "station_id", "code": "not_in_candidates"}])
+            if not _reaches(row, body.station_id, _along(row)):
+                raise ProblemError(422, "validation_failed",
+                                   "С текущим остатком до этой АЗС не доехать с резервом. Дождитесь пересчёта.",
+                                   errors=[{"field": "station_id", "code": "beyond_range"}])
             changes = {"status": "active", "selected_station_id": body.station_id,
                        "watch_station_id": None, "miss_counter": 0, "visited_station_id": None}
         elif row["status"] == "off_route" and plan_state_new is not None:
@@ -622,9 +627,9 @@ async def select_stop(trip_id: TripPath, body: SelectIn, request: Request,
             if lp:
                 p = line.project(lp["lat"], lp["lon"])
                 lp = {**lp, "along_m": p.along_m, "cross_track_m": p.cross_track_m}
+            # the destination is the trip's own and is never replaced by a plan (review D7)
             changes = {**{k: plan_state_new[k] for k in ("plan_id", "plan_status", "route", "stations",
-                                                          "candidates", "constraints", "destination",
-                                                          "fuel_base_l")},
+                                                          "candidates", "constraints", "fuel_base_l")},
                        "route_version": row["route_version"] + 1, "status": "active",
                        "selected_station_id": body.station_id, "watch_station_id": None,
                        "fuel_base_along_m": lp["along_m"] if lp else 0.0, "fuel_source": "estimated",
@@ -661,11 +666,56 @@ def _check_plan_start(row: dict, state: dict) -> None:
                            errors=[{"field": "plan_id", "code": "not_from_current_position"}])
 
 
+MANUAL_REPLAN_STATUSES = ("replanning", "awaiting_selection", "active", "replan_failed", "no_suitable_stations")
+
+
+def _reaches(row: dict, station_id: str, along: float) -> bool:
+    """Does the CURRENT estimate reach the candidate with the reserve left? The candidate's
+    distance_to_station_m is counted from the start of the current route, along_m on the same
+    route, so the road still ahead is distance_to − along (a passed station needs nothing)."""
+    c = next((c for c in row["candidates"] if c["station_id"] == station_id), None)
+    if c is None:
+        return False
+    cons = float(row["constraints"]["consumption_l_per_100km"])
+    ahead = max(0.0, float(c["distance_to_station_m"]) - along)
+    left = float(row["fuel_base_l"]) - (along - float(row["fuel_base_along_m"])) * cons / 100_000 - ahead * cons / 100_000
+    return left >= float(row["constraints"]["reserve_l"]) - 1e-9
+
+
+def _needs_replan_after_manual(row: dict, along: float) -> bool:
+    """A manual correction changes the litres every recommendation was computed with (reviews
+    D1, D5). The list on the screen (awaiting_selection, active without a selection, an answer
+    still pending, replan_failed, no_suitable_stations) is then recalculated from here. With a
+    selected station (active, list not shown) the trip goes on while that station is still
+    reachable with the new litres; otherwise it is recalculated too. off_route waits for the
+    driver's new plan (rest.md)."""
+    if row["status"] not in MANUAL_REPLAN_STATUSES:
+        return False
+    if row["status"] == "active" and row["selected_station_id"]:
+        return not _reaches(row, row["selected_station_id"], along)
+    return True
+
+
+SAME_DESTINATION_M = 50.0
+
+
+def _check_same_destination(row: dict, state: dict) -> None:
+    """rest.md: after off_route the new plan goes from the current position to the SAME finish."""
+    gap = geo.distance_m((state["destination"]["lat"], state["destination"]["lon"]),
+                         (float(row["destination"]["lat"]), float(row["destination"]["lon"])))
+    if gap > SAME_DESTINATION_M:
+        log.warning(f"plan_other_destination gap_m={round(gap)}",
+                    extra={"trip_id": str(row["trip_id"]), "code": "other_destination"})
+        raise ProblemError(422, "validation_failed",
+                           "План ведёт к другому финишу. Нужен план до прежнего финиша поездки.",
+                           errors=[{"field": "plan_id", "code": "other_destination"}])
+
+
 def _manual_replan(conn, row: dict, changes: dict, along: float, accuracy: float = 0.0) -> dict:
-    """The driver corrected the fuel while PlanReady is pending (review D1). The pending
-    snapshot has the old litres, so its answer would recommend stations out of range: the
-    trip starts a new version from here with the new litres (fuel.source = manual). The
-    late answer of the old version is then stale and is not applied. No contract change:
+    """The driver corrected the fuel (reviews D1, D5): the recommendations were computed for
+    other litres (a pending snapshot or an applied plan), so the trip starts a new version from
+    here with the new litres (fuel.source = manual); a late answer of an older version is then
+    stale and is not applied. No contract change:
     StopMissed.v1 already carries fuel.source; the trigger stays stop_missed for the missed
     station that started the recalculation (manual_retry when none was missed)."""
     lp = row["last_position"] or {"lat": row["route"]["coordinates"][0][1],
@@ -704,9 +754,20 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
         row = _select(conn, trip_id, who.sub, lock=True)
         if row["status"] == "completed":
             raise ProblemError(409, "invalid_state", "Поездка завершена.")
-        seen = conn.execute("SELECT response_status, response FROM positions WHERE trip_id = %s AND seq = %s",
-                            (trip_id, body.seq)).fetchone()
-        if seen is not None and seen[1] is not None:
+        seen = conn.execute("SELECT response_status, response, request_id, route_version FROM positions"
+                            " WHERE trip_id = %s AND seq = %s", (trip_id, body.seq)).fetchone()
+        if seen is not None and seen[1] is None:
+            # stored before migration 0002 (d8e395c): no saved answer. Nothing is written again;
+            # the status is recovered from the trip's own outbox — the point that started a
+            # recalculation wrote StopMissed v+1 with its request_id in the same transaction
+            # (review D6). The body is the trip as it is now, marked duplicate.
+            started = conn.execute(
+                "SELECT 1 FROM outbox WHERE trip_id = %s AND request_id = %s AND route_version = %s",
+                (trip_id, seen[2], seen[3] + 1)).fetchone() is not None
+            log.info(f"position_duplicate seq={body.seq} legacy=true", extra={"trip_id": trip_id, "code": "duplicate"})
+            answer = Trip.model_validate(view(row, position_result="duplicate")).model_dump(mode="json", exclude_unset=True)
+            return (202 if started else 200), answer, False
+        if seen is not None:
             # rest.md: a repeated seq returns the earlier result and changes nothing — the
             # stored answer (202 and counter 2 for the point that started a recalculation),
             # marked position_result=duplicate so the client knows it is a repeat (review D4)
@@ -750,7 +811,7 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
                      extra={"trip_id": trip_id, "route_version": row["route_version"],
                             "reason": st.noise_reason})
             row = {**row, **changes}
-            if body.fuel_l_manual is not None and row["status"] == "replanning":
+            if body.fuel_l_manual is not None and _needs_replan_after_manual(row, _along(row)):
                 return _manual_replan(conn, row, changes, _along(row)), "noise", True
             if changes:
                 _update(conn, trip_id, changes)
@@ -782,7 +843,7 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
             # the answer to the point that caused the miss shows its own counter (2), as in
             # contracts/examples/trips-positions-post-p3.json; the stored counter is reset
             return {**new, "miss_counter": rules.MISS_POINTS}, "accepted", True
-        if body.fuel_l_manual is not None and row["status"] == "replanning":
+        if body.fuel_l_manual is not None and _needs_replan_after_manual(row, st.along_m):
             return _manual_replan(conn, row, changes, st.along_m, accuracy=point.accuracy_m), "accepted", True
         _update(conn, trip_id, changes)
         return row, "accepted", False

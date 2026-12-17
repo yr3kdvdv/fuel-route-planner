@@ -465,7 +465,7 @@ def manual_wait():
           abs(r4[1]["fuel_estimate_l"] - want) < 0.001)
     snaps = sql("E2E_TRIP_DB", "SELECT route_version, body->'fuel' FROM outbox WHERE trip_id = %s ORDER BY 1", (tid,))
     print(f"  снимки в outbox trip: {snaps}")
-    save(manual_trip=tid, manual_want=want)
+    save(manual_trip=tid, manual_want=want, manual_last_off=b + 2000)
 
 
 def manual_apply():
@@ -484,6 +484,35 @@ def manual_apply():
     reach_m = (6 - 5) * 100_000 / 7
     far = [c["station_id"] for c in body["candidates"] if c["distance_to_station_m"] > reach_m]
     check("рекомендации для 6 л", f"нет станций дальше запаса {reach_m:.0f} м", f"{body['status']}, дальше запаса: {far}",
+          not far)
+
+
+def manual_order_a():
+    """Review D5 with the real planner, the other order: the plan has arrived, then the driver
+    corrects the fuel. 20 l (not enough to the finish) → a new list; then 6 l → recalculation, the old list is not selectable."""
+    s = load()
+    tok, tid = login(), s["manual_trip"]
+    _, t0 = get_trip(tok, tid)
+    v0 = t0["route_version"]
+    r = post_point(tok, tid, gps(5, s["manual_last_off"] + 500, 9 * 60 + 19, fuel_l_manual=20))
+    up = wait_trip(tok, tid, lambda b: b["route_version"] == v0 + 1 and b["status"] != "replanning")
+    cons = 7 / 100_000
+    far = [c["station_id"] for c in up["candidates"]
+           if 20 - (c["distance_to_station_m"] - up["last_position"]["along_m"]) * cons < 5 - 1e-9]
+    check("план есть (нет АЗС на 5.9 л), водитель ввёл 20 л", "202 → awaiting_selection, все АЗС достижимы на 20 л",
+          f"{r[0]} → {up['status']} v{up['route_version']}, {len(up['candidates'])} АЗС, недостижимых {far}",
+          r[0] == 202 and up["status"] == "awaiting_selection" and up["candidates"] and not far)
+    first = up["candidates"][-1]["station_id"]
+    r = post_point(tok, tid, gps(6, s["manual_last_off"] + 1000, 9 * 60 + 20, fuel_l_manual=6))
+    sel = call("PUT", f"{TRIP}/v1/trips/{tid}/selected-stop",
+               {"station_id": first, "expected_route_version": r[1]["route_version"]}, tok)
+    check("затем 6 л при показанном списке", "202 replanning, список скрыт, выбор старой АЗС — 409",
+          f"{r[0]} {r[1]['status']} v{r[1]['route_version']}, кандидатов {len(r[1]['candidates'])}; PUT {sel[0]} {sel[1].get('code')}",
+          r[0] == 202 and r[1]["status"] == "replanning" and not r[1]["candidates"] and sel[0] == 409)
+    done = wait_trip(tok, tid, lambda b: b["status"] != "replanning")
+    far = [c["station_id"] for c in done["candidates"]
+           if 6 - (c["distance_to_station_m"] - done["last_position"]["along_m"]) * cons < 5 - 1e-9]
+    check("ответ planner на 6 л", "нет недостижимых АЗС в списке", f"{done['status']} v{done['route_version']}, недостижимых {far}",
           not far)
 
 
@@ -507,6 +536,16 @@ def off_route():
     here = gps(2, 50_500, 0, cross_m=420)
     body = {**s["plan_body"], "origin": {"lat": here["lat"], "lon": here["lon"]},
             "departure_at": "2026-12-15T08:36:00+02:00", "fuel": {"fuel_l": 21.5}}
+    other_dest = GRAPH["nodes"]["M300000"]  # a real road point 100 km before the finish
+    so, other = call("POST", f"{PLANNER}/v1/plans", {**body, "destination": {"lat": other_dest["lat"], "lon": other_dest["lon"]}}, tok)
+    od = call("PUT", f"{TRIP}/v1/trips/{tid}/selected-stop",
+              {"station_id": other["candidates"][0]["station_id"] if other.get("candidates") else "st-node-170",
+               "expected_route_version": 1, "plan_id": other["plan_id"]}, tok)
+    dest = sql("E2E_TRIP_DB", "SELECT destination FROM trips WHERE trip_id = %s", (tid,))[0][0]
+    check("новый план от текущего места, но к другому финишу", "422 other_destination, финиш поездки в БД прежний",
+          f"план {so} {other.get('status')}; PUT {od[0]} {(od[1].get('errors') or [{}])[0].get('code')}; финиш {dest}",
+          od[0] == 422 and (od[1].get("errors") or [{}])[0].get("code") == "other_destination"
+          and abs(dest["lat"] - STATIONS["destination"]["lat"]) < 1e-9)
     sp, new_plan = call("POST", f"{PLANNER}/v1/plans", body, tok)
     first = new_plan["candidates"][0]["station_id"]
     r = call("PUT", f"{TRIP}/v1/trips/{tid}/selected-stop",
@@ -534,6 +573,6 @@ def summary():
 
 
 STEPS = {f.__name__: f for f in (setup, persist, miss_v2, duplicate_v2, miss_v3, after_crash, converge, late,
-                                 dlq, fail_v4, retry_v5, manual_create, manual_wait, manual_apply, off_route, summary)}
+                                 dlq, fail_v4, retry_v5, manual_create, manual_wait, manual_apply, manual_order_a, off_route, summary)}
 STEPS[os.environ["E2E_STEP"]]()
 sys.exit(1 if FAILED else 0)

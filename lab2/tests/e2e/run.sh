@@ -195,6 +195,7 @@ client manual_wait
 "$DOCKER" start "$run-planner" >/dev/null
 wait_ready planner 8005
 client manual_apply
+client manual_order_a
 client off_route
 
 echo "== one request across trip → broker → planner → broker → trip (JSON log lines, request_id of P3)"

@@ -112,7 +112,8 @@ def excluded(sid, offset, reasons):
             "reasons": reasons, "explanation": "Исключена."}
 
 
-def plan(status="stop_required", fuel_l=25, plan_id=None, origin=None, start_offset=0) -> dict:
+def plan(status="stop_required", fuel_l=25, plan_id=None, origin=None, start_offset=0,
+         destination=None) -> dict:
     """An InternalPlan as planner GET /internal/v1/plans/{id} answers it. With `origin` (lat, lon)
     the plan starts there (POST /v1/plans from the current position) and joins the road after
     `start_offset`; station offsets are then counted from that start."""
@@ -133,7 +134,7 @@ def plan(status="stop_required", fuel_l=25, plan_id=None, origin=None, start_off
             "candidates": cands, "excluded": excl,
             "constraints": {"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": 7,
                             "reserve_l": 5, "max_detour_min": 10, "timezone": "Europe/Bucharest"},
-            "destination": DESTINATION}
+            "destination": destination or DESTINATION}
     if origin is not None:
         cut = on_line(start_offset)[0]
         body["route"]["geometry"]["coordinates"] = [[origin[1], origin[0]]] + [c for c in COORDS if c[1] < cut]

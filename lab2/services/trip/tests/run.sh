@@ -29,6 +29,7 @@ trip_pw="$(pw)"; mq_pw="$(pw)"
   echo "PLANNER_DB_PASSWORD=$(pw)"; echo "TRIP_DB_PASSWORD=$trip_pw"
   echo "RABBITMQ_DEFAULT_USER=frp"; echo "RABBITMQ_DEFAULT_PASS=$mq_pw"; echo "RABBITMQ_DEFAULT_VHOST=frp"
   echo "TRIP_TEST_DATABASE_URL=postgresql://trip_svc:$trip_pw@$run-pg:5432/trip_db"
+  echo "TRIP_TEST_UPGRADE_DATABASE_URL=postgresql://trip_svc:$trip_pw@$run-pg:5432/trip_upgrade_db"
   echo "TRIP_TEST_AMQP_URL=amqp://frp:$mq_pw@$run-mq:5672/frp"
 } > "$envfile"
 
@@ -45,7 +46,10 @@ i=0
 until "$DOCKER" exec "$run-mq" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -lt 90 ] || { echo "test broker did not start"; "$DOCKER" logs "$run-mq" | tail -20; exit 1; }; sleep 1
 done
-echo "test database (trip_db) and broker ready"
+# a second database of the same role for the upgrade test (rows written before migration 0002)
+"$DOCKER" exec "$run-pg" psql -q -v ON_ERROR_STOP=1 -U frp_admin -d postgres \
+  -c "CREATE DATABASE trip_upgrade_db OWNER trip_svc" >/dev/null
+echo "test database (trip_db, trip_upgrade_db) and broker ready"
 
 "$DOCKER" run --rm --network "$run" --env-file "$envfile" \
   -e TRIP_DIR=/trip -e CONTRACTS_DIR=/contracts -e PYTHONDONTWRITEBYTECODE=1 \
