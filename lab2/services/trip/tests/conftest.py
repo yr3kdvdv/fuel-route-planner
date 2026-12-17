@@ -112,8 +112,10 @@ def excluded(sid, offset, reasons):
             "reasons": reasons, "explanation": "Исключена."}
 
 
-def plan(status="stop_required", fuel_l=25, plan_id=None) -> dict:
-    """An InternalPlan as planner GET /internal/v1/plans/{id} answers it."""
+def plan(status="stop_required", fuel_l=25, plan_id=None, origin=None, start_offset=0) -> dict:
+    """An InternalPlan as planner GET /internal/v1/plans/{id} answers it. With `origin` (lat, lon)
+    the plan starts there (POST /v1/plans from the current position) and joins the road after
+    `start_offset`; station offsets are then counted from that start."""
     cands = [candidate(1, "st-node-170", 169_900, 170_000, 13.1, 240, "open"),
              candidate(2, "st-node-2001", 199_900, 200_000, 11.0, 240),
              candidate(3, "st-node-240", 239_800, 240_200, 8.2, 360)]
@@ -132,6 +134,15 @@ def plan(status="stop_required", fuel_l=25, plan_id=None) -> dict:
             "constraints": {"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": 7,
                             "reserve_l": 5, "max_detour_min": 10, "timezone": "Europe/Bucharest"},
             "destination": DESTINATION}
+    if origin is not None:
+        cut = on_line(start_offset)[0]
+        body["route"]["geometry"]["coordinates"] = [[origin[1], origin[0]]] + [c for c in COORDS if c[1] < cut]
+        body["route"]["distance_m"] = 400_000 - start_offset
+        for key in ("candidates", "excluded"):
+            body[key] = [{**x, "offset_along_route_m": x["offset_along_route_m"] - start_offset}
+                         for x in body[key] if x["offset_along_route_m"] > start_offset]
+        for rank, c in enumerate(body["candidates"], 1):
+            c["rank"] = rank
     if status == "reachable_without_stop":
         body["fuel"]["fuel_l"] = 50
     if status == "no_suitable_stations":

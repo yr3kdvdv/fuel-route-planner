@@ -233,9 +233,10 @@ def test_three_points_noise_and_the_miss(stand):
     assert sm["constraints"]["reserve_l"] == 5 and sm["destination"]["lat"] > 43
     assert wait_for(lambda: stand.sql("SELECT published_at IS NOT NULL FROM outbox WHERE trip_id = %s",
                                       (tid,))[0][0])
-    # a repeated seq changes nothing
+    # a repeated seq returns the earlier result (rest.md: 202 and counter 2) and changes nothing
     again = stand.trip.request("POST", url, tok=stand.a, body=point(4, 171_200, 25, 10, "10:36"))
-    assert (again.status, again.json["position_result"], again.json["route_version"]) == (200, "duplicate", 2)
+    assert (again.status, again.json["position_result"], again.json["route_version"], again.json["miss_counter"]) \
+        == (202, "duplicate", 2, 2)
     assert stand.sql("SELECT count(*) FROM positions WHERE trip_id = %s", (tid,))[0][0] == 4
     lines = [ln for ln in stand.trip.log_lines() if ln.get("request_id") == rid and "stop_missed" in ln.get("message", "")]
     assert lines and lines[0]["trip_id"] == tid and lines[0]["event_id"] == sm["event_id"]
@@ -261,7 +262,9 @@ def test_deviation_from_the_route_is_not_a_miss(stand):
     r = stand.trip.request("PUT", f"/v1/trips/{tid}/selected-stop", tok=stand.a,
                            body={"station_id": "st-node-2001", "expected_route_version": 1})
     assert (r.status, r.code) == (422, "validation_failed")  # a new plan is required
-    new_plan = stand.new_plan()
+    # the new plan is the one POST /v1/plans gives from where the driver is (rest.md; review D3)
+    here = (b.json["last_position"]["lat"], b.json["last_position"]["lon"])
+    new_plan = stand.new_plan(origin=here, start_offset=170_800)
     r = stand.trip.request("PUT", f"/v1/trips/{tid}/selected-stop", tok=stand.a,
                            body={"station_id": "st-node-2001", "expected_route_version": 1, "plan_id": new_plan})
     assert (r.status, r.json["status"], r.json["route_version"], r.json["plan_id"]) == (200, "active", 2, new_plan)

@@ -438,6 +438,55 @@ def retry_v5():
           st_foreign == 404 and foreign.get("code") == "trip_not_found" and st_anon == 401)
 
 
+def manual_create():
+    """The trip of review D1/D2 is created while planner still answers (trip reads the plan)."""
+    s = load()
+    st, t = call("POST", f"{TRIP}/v1/trips", {"plan_id": s["plan_id"], "selected_station_id": "st-node-170"}, login())
+    check("вторая поездка для D1/D2", "201 active v1", f"{st} {t.get('status')}", st == 201)
+    save(manual_trip=t["trip_id"])
+
+
+def manual_wait():
+    """Review D1/D2 with the real planner: a second trip, planner stopped; miss → v2; the driver
+    types 6 l 500 m later (→ v3, fresh snapshot) and drives 1500 m more while waiting."""
+    s = load()
+    tok, tid = login(), s["manual_trip"]
+    off = s["offsets"]["st-node-170"]
+    a, b = node_after(off + 600), node_after(off + 600) + 500
+    post_point(tok, tid, gps(1, a, 9 * 60 + 15))
+    r2 = post_point(tok, tid, gps(2, b, 9 * 60 + 16))
+    r3 = post_point(tok, tid, gps(3, b + 500, 9 * 60 + 17, fuel_l_manual=6))
+    r4 = post_point(tok, tid, gps(4, b + 2000, 9 * 60 + 18))
+    check("пропуск, затем ручные 6 л при ожидании (planner стоит)", "202 v2, затем 202 v3 с fuel 6 л manual",
+          f"{r2[0]} v{r2[1]['route_version']}, {r3[0]} v{r3[1]['route_version']} «{r3[1]['display']['fuel_estimate']}»",
+          r2[0] == 202 and r3[0] == 202 and r3[1]["route_version"] == 3 and r3[1]["fuel_estimate_l"] == 6)
+    want = 6 - (r4[1]["last_position"]["along_m"] - r3[1]["last_position"]["along_m"]) * 7 / 100_000
+    check("ещё 1500 м без поправки", f"оценка {want:.6f} л (оценка)", f"{r4[1]['fuel_estimate_l']} {r4[1]['display']['fuel_estimate']}",
+          abs(r4[1]["fuel_estimate_l"] - want) < 0.001)
+    snaps = sql("E2E_TRIP_DB", "SELECT route_version, body->'fuel' FROM outbox WHERE trip_id = %s ORDER BY 1", (tid,))
+    print(f"  снимки в outbox trip: {snaps}")
+    save(manual_trip=tid, manual_want=want)
+
+
+def manual_apply():
+    s = load()
+    tok, tid = login(), s["manual_trip"]
+    body = wait_trip(tok, tid, lambda b: b["status"] != "replanning", timeout=40)
+    time.sleep(2)
+    row = sql("E2E_TRIP_DB", "SELECT status, route_version, fuel_base_l, fuel_source FROM trips WHERE trip_id = %s", (tid,))[0]
+    inbox = sql("E2E_TRIP_DB", "SELECT route_version, outcome FROM inbox WHERE trip_id = %s ORDER BY received_at", (tid,))
+    pr = sql("E2E_PLANNER_DB", "SELECT route_version, status, attempt FROM plan_requests WHERE trip_id = %s ORDER BY 1", (tid,))
+    check("planner ответил на v2 (13 л) и v3 (6 л)", "v2 устарела; v3 применена, остаток не откатился к 13 л",
+          f"GET {body['status']} v{body['route_version']} {body['fuel_estimate_l']} л «{body['display']['fuel_estimate']}», "
+          f"кандидаты {[c['station_id'] for c in body['candidates']]}; trips {row}; inbox {inbox}; plan_requests {pr}",
+          body["route_version"] == 3 and abs(body["fuel_estimate_l"] - s["manual_want"]) < 0.002
+          and row[2:] == (6.0, "manual") and (2, "stale_plan_ready") in inbox and (3, "applied") in inbox)
+    reach_m = (6 - 5) * 100_000 / 7
+    far = [c["station_id"] for c in body["candidates"] if c["distance_to_station_m"] > reach_m]
+    check("рекомендации для 6 л", f"нет станций дальше запаса {reach_m:.0f} м", f"{body['status']}, дальше запаса: {far}",
+          not far)
+
+
 def off_route():
     s = load()
     tok = login()
@@ -448,6 +497,13 @@ def off_route():
     check("две точки в 400 м от трассы", "off_route «Вы отклонились от маршрута», без StopMissed",
           f"{a[1]['status']} → {b[1]['status']} «{b[1]['display']['status_text']}»",
           b[1]["status"] == "off_route" and sql("E2E_TRIP_DB", "SELECT count(*) FROM outbox WHERE trip_id = %s", (tid,))[0][0] == 0)
+    old = call("PUT", f"{TRIP}/v1/trips/{tid}/selected-stop",
+               {"station_id": "st-node-170", "expected_route_version": 1, "plan_id": s["plan_id"]}, tok)
+    _, still = get_trip(tok, tid)
+    check("после отклонения прежний plan_id", "422, поездка остаётся off_route v1 с прежним остатком",
+          f"{old[0]} {old[1].get('code')}; {still['status']} v{still['route_version']} {still['fuel_estimate_l']} л",
+          old[0] == 422 and still["status"] == "off_route" and still["route_version"] == 1
+          and still["fuel_estimate_l"] == b[1]["fuel_estimate_l"])
     here = gps(2, 50_500, 0, cross_m=420)
     body = {**s["plan_body"], "origin": {"lat": here["lat"], "lon": here["lon"]},
             "departure_at": "2026-12-15T08:36:00+02:00", "fuel": {"fuel_l": 21.5}}
@@ -478,6 +534,6 @@ def summary():
 
 
 STEPS = {f.__name__: f for f in (setup, persist, miss_v2, duplicate_v2, miss_v3, after_crash, converge, late,
-                                 dlq, fail_v4, retry_v5, off_route, summary)}
+                                 dlq, fail_v4, retry_v5, manual_create, manual_wait, manual_apply, off_route, summary)}
 STEPS[os.environ["E2E_STEP"]]()
 sys.exit(1 if FAILED else 0)

@@ -188,6 +188,13 @@ client fail_v4
 start_routing
 wait_ready routing 8003
 client retry_v5
+echo "== review D1/D2: fuel corrected and driven on while PlanReady is pending (planner stopped)"
+client manual_create
+"$DOCKER" stop "$run-planner" >/dev/null
+client manual_wait
+"$DOCKER" start "$run-planner" >/dev/null
+wait_ready planner 8005
+client manual_apply
 client off_route
 
 echo "== one request across trip → broker → planner → broker → trip (JSON log lines, request_id of P3)"
