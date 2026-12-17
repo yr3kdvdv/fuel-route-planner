@@ -143,16 +143,37 @@ class Inputs:
     behind_ids: frozenset[str] = frozenset()
 
 
-def unchecked_causes(unchecked: dict[str, str], capacity: int) -> str:
-    """Why stations were not checked, each cause named truthfully (Codex review of 12f9a4e,
-    D9): a station left out by the planner's own limit is not routing's failure, and asking
-    again will not help."""
+def stations_word(n: int) -> str:
+    """1 станция, 2 станции, 5 станций, 21 станция, 11 станций."""
+    if n % 10 == 1 and n % 100 != 11:
+        return f"{n} станция"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return f"{n} станции"
+    return f"{n} станций"
+
+
+def unchecked_causes(unchecked: dict[str, str], capacity: int) -> tuple[str, str]:
+    """(causes, advice) for stations that were not checked (Codex reviews of 12f9a4e and
+    ecb2313, D9). Each cause is named truthfully — the planner's own limit is not routing's
+    failure — and there is exactly one piece of advice that fits all causes together:
+    a retry helps only the temporary ones, never the stations beyond the limit."""
     counts = {c: list(unchecked.values()).count(c) for c in ("timeout", "error", "capacity")}
     text = {"timeout": "сервис маршрутов не ответил вовремя: {n}",
             "error": "сервис маршрутов ответил ошибкой: {n}",
             "capacity": "превышен лимит расчёта planner — не больше {cap} АЗС с нужным топливом "
-                        "за один запрос: {n}; повтор не поможет, уменьшите коридор или разбейте маршрут"}
-    return "; ".join(text[c].format(n=n, cap=capacity) for c, n in counts.items() if n)
+                        "за один запрос: {n}"}
+    causes = "; ".join(text[c].format(n=n, cap=capacity) for c, n in counts.items() if n)
+    temporary, limit = counts["timeout"] + counts["error"], counts["capacity"]
+    if temporary and limit:
+        advice = ("Повторите запрос, чтобы проверить станции с временной ошибкой. Для проверки "
+                  "станций сверх лимита уменьшите коридор или разбейте маршрут.")
+    elif limit:
+        advice = "Повтор не поможет: уменьшите коридор или разбейте маршрут."
+    elif temporary:
+        advice = "Повторите запрос позже."
+    else:
+        advice = ""
+    return causes, advice
 
 
 class NoCandidatesButUnchecked(Exception):
@@ -161,9 +182,9 @@ class NoCandidatesButUnchecked(Exception):
     the contract's only codes for this case, also when the cause is the planner's limit;
     `causes` tells the driver the real reason."""
 
-    def __init__(self, timeout: bool, unchecked: list[str], causes: str, retry_helps: bool):
+    def __init__(self, timeout: bool, unchecked: list[str], causes: str, advice: str):
         super().__init__("partial")
-        self.timeout, self.unchecked, self.causes, self.retry_helps = timeout, unchecked, causes, retry_helps
+        self.timeout, self.unchecked, self.causes, self.advice = timeout, unchecked, causes, advice
 
 
 def _base(st: dict) -> dict:
@@ -301,10 +322,9 @@ def evaluate(inp: Inputs) -> dict:
     excluded.sort(key=lambda e: (e["offset_along_route_m"], e["station_id"]))
 
     unchecked = sorted(inp.unchecked)
-    causes = unchecked_causes(inp.unchecked, inp.capacity)
+    causes, advice = unchecked_causes(inp.unchecked, inp.capacity)
     if unchecked and not candidates:
-        raise NoCandidatesButUnchecked("timeout" in inp.unchecked.values(), unchecked, causes,
-                                       retry_helps=any(c != "capacity" for c in inp.unchecked.values()))
+        raise NoCandidatesButUnchecked("timeout" in inp.unchecked.values(), unchecked, causes, advice)
 
     fuel_dest = v.at(inp.route_distance_m)
     no_stop = v.reaches(inp.route_distance_m)
@@ -315,7 +335,9 @@ def evaluate(inp: Inputs) -> dict:
                    else "Доедете без заправки. Подходящих АЗС по пути нет, но остановка и не нужна.")
     elif candidates:
         status = "stop_required"
-        summary = f"До финиша без заправки не хватит. Выберите одну из {len(candidates)} АЗС."
+        summary = ("До финиша без заправки не хватит. " +
+                   ("Подходит одна АЗС — выберите её." if len(candidates) == 1
+                    else f"Выберите одну из {len(candidates)} АЗС."))
     else:
         status = "no_suitable_stations"
         code = reason_code(excluded)
@@ -323,7 +345,7 @@ def evaluate(inp: Inputs) -> dict:
             fuel=fuel_name, reserve=plain(v.reserve_l), limit=plain(inp.max_detour_min))}
         summary = f"Подходящих АЗС нет: {SUMMARY_NO[code]}."
     if unchecked:
-        summary += f" Не проверено станций: {len(unchecked)} ({causes})."
+        summary += f" Не проверено станций: {len(unchecked)} ({causes}). {advice}"
     return {
         "status": status, "reason": reason,
         "completeness": "partial" if unchecked else "complete",

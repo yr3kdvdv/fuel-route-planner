@@ -56,7 +56,7 @@ def test_unchecked_and_nothing_suitable_is_an_error(stand, tokens, contract, cau
     stand.proxy["routing"].detour_status = {"st-node-170": cause}
     r = post(stand, tokens, contract, plan_body(fuel={"fuel_l": 6}))
     assert (r.status, r.code) == (status, code)
-    assert "не проверены" in r.json["detail"]
+    assert "1 станция не проверена" in r.json["detail"] and "Повторите запрос позже." in r.json["detail"]
     clean(r)
     fact(f"6 л, одна станция {cause}", f"{status} {code}", f"{r.status} {r.code}")
 

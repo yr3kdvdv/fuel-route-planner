@@ -700,8 +700,10 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
         raise ProblemError(422, "validation_failed", "Время прибытия выходит за пределы календаря.",
                            errors=[{"field": "departure_at", "code": "datetime_range"}])
     except planning.NoCandidatesButUnchecked as exc:
-        detail = (f"Подходящих АЗС не найдено, но {len(exc.unchecked)} станций не проверены: "
-                  f"{exc.causes}. Это не «АЗС нет»." + (" Повторите запрос позже." if exc.retry_helps else ""))
+        n = len(exc.unchecked)
+        verb = "не проверена" if planning.stations_word(n).endswith("станция") else "не проверены"
+        detail = (f"Подходящих АЗС не найдено, но {planning.stations_word(n)} {verb}: "
+                  f"{exc.causes}. Это не «АЗС нет». {exc.advice}")
         if exc.timeout:  # a timeout among the causes keeps 504
             raise _fail(504, "partial_dependency_timeout", detail, reason=f"unchecked={len(exc.unchecked)}")
         raise _fail(502, "partial_dependency_failure", detail, reason=f"unchecked={len(exc.unchecked)}")

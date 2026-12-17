@@ -252,9 +252,11 @@ def test_unchecked_causes_are_named_truthfully():
     assert "лимит расчёта planner" in p["display"]["summary"] and "маршрутов" not in p["display"]["summary"]
     with pytest.raises(planning.NoCandidatesButUnchecked) as err:
         plan([far], fuel_l=25, unchecked={"st-330": "capacity"})
-    assert err.value.timeout is False and err.value.retry_helps is False
-    assert "повтор не поможет" in err.value.causes
+    assert err.value.timeout is False and err.value.advice.startswith("Повтор не поможет")
     with pytest.raises(planning.NoCandidatesButUnchecked) as err:
         plan([ok, far], fuel_l=25, unchecked={"st-170": "timeout", "st-330": "capacity"})
-    assert err.value.timeout is True and err.value.retry_helps is True
+    assert err.value.timeout is True and "не поможет" not in err.value.advice
+    assert err.value.advice.startswith("Повторите запрос, чтобы проверить станции с временной ошибкой")
     assert err.value.causes.startswith("сервис маршрутов не ответил вовремя: 1; превышен лимит")
+    assert [planning.stations_word(n) for n in (1, 2, 5, 11, 21, 22, 112)] == [
+        "1 станция", "2 станции", "5 станций", "11 станций", "21 станция", "22 станции", "112 станций"]
