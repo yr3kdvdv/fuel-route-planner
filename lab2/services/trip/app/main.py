@@ -844,6 +844,12 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
                 _update(conn, trip_id, changes)
             return row, "noise", False
         n = st.state
+        if manual is None and row["fuel_manual_at"] is not None and point.recorded_at <= row["fuel_manual_at"] \
+                and st.along_m > float(row["fuel_base_along_m"]):
+            # One chronology for fuel and position (review D11): this valid point is older than
+            # the manual value, so what was driven up to it is already inside those litres. The
+            # base moves to this place instead of burning the same metres twice.
+            changes.update(fuel_base_along_m=st.along_m)
         position = {"lat": point.lat, "lon": point.lon, "along_m": st.along_m,
                     "cross_track_m": st.cross_track_m, "recorded_at": body.recorded_at}
         changes.update(last_position=position, miss_counter=n.miss_counter, off_counter=n.off_counter,

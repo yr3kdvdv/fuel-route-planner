@@ -521,6 +521,19 @@ def manual_order_a():
     check("опоздавшая точка (09:17 после 09:20) с 19 л", "200 noise, версия, остаток, список и outbox без изменений",
           f"{late[0]} {late[1]['position_result']} v{late[1]['route_version']} {late[1]['fuel_estimate_l']} л; без изменений: {after == before}",
           late[0] == 200 and late[1]["position_result"] == "noise" and after == before)
+    # review D11: 6 l typed at 09:30 on a noisy point, then a valid point of 09:25 (older)
+    m = post_point(tok, tid, gps(8, s["manual_last_off"] + 1500, 9 * 60 + 30, acc=85, fuel_l_manual=6))
+    settled = wait_trip(tok, tid, lambda b: b["status"] != "replanning")
+    before = (settled, sql("E2E_TRIP_DB", "SELECT fuel_base_l, fuel_source, route_version FROM trips WHERE trip_id = %s", (tid,))[0],
+              sql("E2E_TRIP_DB", "SELECT count(*) FROM outbox WHERE trip_id = %s", (tid,))[0][0])
+    valid = post_point(tok, tid, gps(9, s["manual_last_off"] + 1000, 9 * 60 + 25))
+    after_db = (sql("E2E_TRIP_DB", "SELECT fuel_base_l, fuel_source, route_version FROM trips WHERE trip_id = %s", (tid,))[0],
+                sql("E2E_TRIP_DB", "SELECT count(*) FROM outbox WHERE trip_id = %s", (tid,))[0][0])
+    check("6 л в 09:30 на шумной точке, затем верная точка 09:25", "accepted, остаток 6.0 л (расход до 09:30 уже в 6 л), БД и outbox без изменений",
+          f"поправка {m[0]} v{m[1]['route_version']} → {settled['status']}; точка {valid[0]} {valid[1]['position_result']} "
+          f"{valid[1]['fuel_estimate_l']} л; БД {after_db}",
+          valid[0] == 200 and valid[1]["position_result"] == "accepted" and valid[1]["fuel_estimate_l"] == 6
+          and after_db == (before[1], before[2]))
 
 
 def off_route():
