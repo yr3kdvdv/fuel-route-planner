@@ -10,7 +10,8 @@ root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 run="frp-trip-test-$$"
 envfile="$(mktemp)"
 cleanup() {
-  "$DOCKER" rm -f "$run-pg" "$run-mq" >/dev/null 2>&1 || true
+  # -v: also the anonymous volume the rabbitmq image declares for /var/lib/rabbitmq
+  "$DOCKER" rm -f -v "$run-pg" "$run-mq" >/dev/null 2>&1 || true
   "$DOCKER" network rm "$run" >/dev/null 2>&1 || true
   rm -f "$envfile"
 }
@@ -37,8 +38,11 @@ trip_pw="$(pw)"; mq_pw="$(pw)"
 "$DOCKER" network create "$run" >/dev/null
 "$DOCKER" run -d --name "$run-pg" --network "$run" --env-file "$envfile" \
   --tmpfs /var/lib/postgresql/data:rw,size=256m frp/postgres:17.12-postgis3.7 >/dev/null
+# No tmpfs for the broker: on Linux a tmpfs mount is owned by root and RabbitMQ (its own user)
+# cannot read .erlang.cookie ("eacces", CI amd64 on a4c887f); Docker Desktop on the Mac allowed
+# it. The data lives in the container's anonymous volume, removed with -v by cleanup.
 "$DOCKER" run -d --name "$run-mq" --hostname frp-trip-mq --network "$run" --env-file "$envfile" \
-  --tmpfs /var/lib/rabbitmq:rw,size=256m rabbitmq:4.1-management-alpine >/dev/null
+  rabbitmq:4.1-management-alpine >/dev/null
 i=0
 until "$DOCKER" exec "$run-pg" pg_isready -q -h 127.0.0.1 -U frp_admin -d postgres; do
   i=$((i + 1)); [ "$i" -lt 60 ] || { echo "test database did not start"; exit 1; }; sleep 1
