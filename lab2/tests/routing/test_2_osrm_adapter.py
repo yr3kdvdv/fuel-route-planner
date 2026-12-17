@@ -131,3 +131,48 @@ def test_engine_down(dead_svc, tokens, contract):
     assert line["request_id"] == rid and line["code"] == "osrm_error"
     record("osrm-dead", "OSRM не запущен", "502 osrm_error, /ready 503 osrm=down, /health 200",
            f"{resp.status} {resp.code}, /ready {ready.status} {ready.json['checks']}")
+
+
+# --- review round 1 (Codex, d0b311b) --------------------------------------------------------
+
+def test_d1_ok_with_broken_body_is_station_error_not_500(stub_svc, tokens, contract):
+    """D1: OSRM code=Ok with legs=[] for the second station used to give IndexError -> 500.
+    Every broken shape is now an engine error: status error for that station, 200 overall."""
+    for mode in ("nolegs", "onelegs", "negleg", "strleg", "nogeom"):
+        FakeOsrm.modes = {key(st(2)["location"]): mode}
+        resp = stub_svc.request("POST", DETOURS, token=tokens["planner"],
+                                body={"origin": O, "destination": D, "stations": [st(1), st(2)]})
+        assert resp.status == 200, (mode, resp.text)
+        assert_contract(contract, DETOURS, "POST", resp)
+        assert [r["status"] for r in resp.json["results"]] == ["ok", "error"], mode
+        assert resp.json["results"][0]["detour_s"] == 780.2
+        assert resp.json["results"][1] == {"station_id": "st-node-2", "status": "error"}
+    record("osrm-stub", "D1: code=Ok, legs=[] / 1 участок / −1 м / строка / пустая линия у 2-й АЗС",
+           "200, статусы ok и error", "200, ['ok', 'error'] для всех пяти форм")
+
+
+def test_d1_broken_base_body_is_502(stub_svc, tokens, contract):
+    for mode in ("nolegs", "negleg", "nogeom"):
+        FakeOsrm.modes = {key(O): mode}
+        resp = stub_svc.request("POST", ROUTES, token=tokens["planner"], body={"origin": O, "destination": D})
+        assert resp.status == 502 and resp.code == "osrm_error", (mode, resp.text)
+        assert_contract(contract, ROUTES, "POST", resp)
+        det = stub_svc.request("POST", DETOURS, token=tokens["planner"],
+                               body={"origin": O, "destination": D, "stations": [st(1)]})
+        assert det.status == 502 and det.code == "osrm_error", (mode, det.text)
+
+
+def test_d2_ready_checks_status_and_code(stub_svc):
+    """D2: HTTP 500 {"code": "InternalError"} used to count as up. Only 200 Ok and
+    400 NoSegment are healthy; after recovery /ready is 200 again without a restart."""
+    seen = []
+    for nearest, want in (((400, "NoSegment"), 200), ((500, "InternalError"), 503),
+                          ((200, "InternalError"), 503), ((503, "Ok"), 503),
+                          ((400, "InvalidQuery"), 503), ((200, "Ok"), 200)):
+        FakeOsrm.nearest = nearest
+        ready = stub_svc.request("GET", "/ready")
+        assert ready.status == want, (nearest, ready.text)
+        assert ready.json["checks"] == {"osrm": "up" if want == 200 else "down"}
+        seen.append(f"{nearest[0]} {nearest[1]} → {ready.status}")
+    record("osrm-stub", "D2: /ready при ответах OSRM на /nearest",
+           "500 InternalError → 503, после восстановления 200", "; ".join(seen))

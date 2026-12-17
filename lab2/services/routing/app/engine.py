@@ -76,6 +76,17 @@ def haversine_m(a: LatLon, b: LatLon) -> float:
     return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(h))
 
 
+def _metric(value) -> float:
+    """A metre or second value from the engine: a finite JSON number >= 0, else the body is
+    unusable (the contract has minimum 0 on every distance and duration)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise EngineError("unexpected_osrm_body: not a number")
+    value = float(value)
+    if not math.isfinite(value) or value < 0:
+        raise EngineError("unexpected_osrm_body: out of range")
+    return value
+
+
 def _two_points(coords: list[list[float]]) -> list[list[float]]:
     # GeoJSON LineString needs two positions; a zero-length route has one.
     return coords if len(coords) >= 2 else (coords * 2 if coords else coords)
@@ -150,6 +161,7 @@ class OsrmEngine:
 
     name = "osrm"
     NO_ROUTE_CODES = {"NoRoute", "NoSegment"}
+    PING_OK = {(200, "Ok"), (400, "NoSegment")}
 
     def __init__(self, base_url: str, *, profile: str = "driving", timeout_s: float = 2.5,
                  max_snap_m: float = 1000.0, ping_timeout_s: float = 1.0):
@@ -187,25 +199,48 @@ class OsrmEngine:
             raise NoRoute("off_graph" if code == "NoSegment" else "no_path")
         if resp.status_code != 200 or code != "Ok":
             raise EngineError(f"http_{resp.status_code}_{code}")
+        return self._parse(body, len(points))
+
+    def _parse(self, body: dict, n_points: int) -> Route:
+        """Check the whole shape before use: code=Ok with a wrong body is an engine error
+        (502 / status error), never an IndexError (500) or a number outside the contract."""
         try:
-            for wp in body["waypoints"]:
-                if float(wp["distance"]) > self.max_snap_m:
+            waypoints = body["waypoints"]
+            if not isinstance(waypoints, list) or len(waypoints) != n_points:
+                raise EngineError("unexpected_osrm_body: waypoints")
+            for wp in waypoints:
+                if _metric(wp["distance"]) > self.max_snap_m:
                     raise NoRoute("off_graph")
             r = body["routes"][0]
-            legs = tuple(Leg(float(l["distance"]), float(l["duration"])) for l in r["legs"])
-            return Route(float(r["distance"]), float(r["duration"]), legs,
-                         _two_points(r["geometry"]["coordinates"]))
-        except NoRoute:
+            raw_legs = r["legs"]
+            # One leg per pair of neighbouring points: legs[0] is "to the station".
+            if not isinstance(raw_legs, list) or len(raw_legs) != n_points - 1:
+                raise EngineError("unexpected_osrm_body: legs")
+            legs = tuple(Leg(_metric(l["distance"]), _metric(l["duration"])) for l in raw_legs)
+            coords = r["geometry"]["coordinates"]
+            if not isinstance(coords, list) or not coords or not all(
+                    isinstance(c, list) and len(c) == 2 and all(
+                        isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                        for v in c) for c in coords):
+                raise EngineError("unexpected_osrm_body: geometry")
+            return Route(_metric(r["distance"]), _metric(r["duration"]), legs,
+                         _two_points([[float(v) for v in c] for c in coords]))
+        except (NoRoute, EngineError):
             raise
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
             raise EngineError("unexpected_osrm_body") from exc
 
     def ping(self) -> bool:
-        """OSRM has no /health. Any OSRM JSON answer (Ok or NoSegment) means the engine
-        has a graph loaded and answers; a refused connection or timeout means down."""
+        """OSRM has no /health. A healthy OSRM JSON answer (Ok or NoSegment) means the engine
+        has a graph loaded and answers; a refused connection, a timeout or any other
+        status or code means down."""
         try:
             resp = httpx.get(f"{self.base}/nearest/v1/{self.profile}/0,0",
                              timeout=self.ping_timeout_s)
-            return isinstance(resp.json(), dict) and "code" in resp.json()
+            body = resp.json()
         except (httpx.HTTPError, ValueError):
             return False
+        code = body.get("code") if isinstance(body, dict) else None
+        # Only the two healthy answers count: 200 Ok, or 400 NoSegment (graph loaded, the
+        # probe point is just far from roads). HTTP 500 {"code": "InternalError"} is down.
+        return (resp.status_code, code) in self.PING_OK

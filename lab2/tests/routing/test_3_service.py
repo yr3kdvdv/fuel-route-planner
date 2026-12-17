@@ -111,3 +111,17 @@ def test_config_errors_name_the_variable(env, missing):
                           capture_output=True, text=True, timeout=30)
     assert proc.returncode != 0
     assert missing in proc.stderr, proc.stderr[-500:]
+
+
+def test_d3_published_detour_result_schema(fixture_svc):
+    """D3: /openapi.json of the process says what the contract says: status=ok requires the
+    five numbers, and none of them may be null (make contracts K4 compares the rest)."""
+    spec = fixture_svc.request("GET", "/openapi.json").json
+    model = spec["components"]["schemas"]["DetourResult"]
+    five = ["distance_to_station_m", "duration_to_station_s", "distance_via_station_m",
+            "duration_via_station_s", "detour_s"]
+    assert model["if"] == {"properties": {"status": {"const": "ok"}}}
+    assert model["then"] == {"required": five}
+    for name in five:
+        prop = model["properties"][name]
+        assert prop["type"] == "number" and "anyOf" not in prop and "default" not in prop, prop

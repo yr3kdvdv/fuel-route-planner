@@ -30,7 +30,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, Request
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, WithJsonSchema
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from frp_platform.app import create_app
@@ -174,15 +174,42 @@ class BaseOut(BaseModel):
     duration_s: Seconds
 
 
+OK_FIELDS = ("distance_to_station_m", "duration_to_station_s", "distance_via_station_m",
+             "duration_via_station_s", "detour_s")
+
+
+def _detour_result_schema(schema: dict) -> None:
+    """Publish the contract's schema: numbers are plain `number` (never null; absent fields
+    are left out of the answer, not sent as null) and status=ok requires all five."""
+    for name in OK_FIELDS:
+        prop = schema["properties"][name]
+        prop.pop("default", None)
+        prop.pop("anyOf", None)
+        prop.pop("title", None)
+        prop["type"] = "number"
+        if name != "detour_s":
+            prop["minimum"] = 0
+    schema["if"] = {"properties": {"status": {"const": "ok"}}}
+    schema["then"] = {"required": list(OK_FIELDS)}
+
+
 class DetourResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_detour_result_schema)
     station_id: StationId
     status: Literal["ok", "no_route", "error", "timeout"]
-    distance_to_station_m: Metres | None = None
-    duration_to_station_s: Seconds | None = None
-    distance_via_station_m: Metres | None = None
-    duration_via_station_s: Seconds | None = None
+    distance_to_station_m: float | None = Field(None, ge=0, description="Метры по дороге до станции.")
+    duration_to_station_s: float | None = Field(None, ge=0, description="Секунды до станции.")
+    distance_via_station_m: float | None = Field(None, ge=0, description="Метры всего пути через станцию.")
+    duration_via_station_s: float | None = Field(None, ge=0, description="Секунды всего пути через станцию.")
     detour_s: float | None = Field(None, description="duration_via_station_s − base.duration_s, секунды.")
+
+    @model_validator(mode="after")
+    def ok_has_numbers(self):
+        # The same if/then as the contract, enforced on every answer: status=ok without one
+        # of the five numbers is a bug here, never something the planner has to guess about.
+        if self.status == "ok" and any(getattr(self, f) is None for f in OK_FIELDS):
+            raise ValueError("status ok requires all five numbers")
+        return self
 
 
 class DetourList(BaseModel):
@@ -236,6 +263,9 @@ def _station_result(station_id: str, base: Route, via: Route | Exception) -> dic
     if isinstance(via, EngineTimeout):
         return {"station_id": station_id, "status": "timeout"}
     if isinstance(via, Exception):
+        return {"station_id": station_id, "status": "error"}
+    if len(via.legs) != 2:  # adapters guarantee it; a broken engine answer is an error
+        log.error("osrm_error", extra={"code": "osrm_error", "reason": "legs"})
         return {"station_id": station_id, "status": "error"}
     to_station = via.legs[0]  # leg origin -> station; legs[1] is station -> destination
     return {"station_id": station_id, "status": "ok",

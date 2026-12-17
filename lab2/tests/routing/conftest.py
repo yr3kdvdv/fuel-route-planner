@@ -98,6 +98,8 @@ class FakeOsrm(BaseHTTPRequestHandler):
     modes: dict[str, str] = {}
     calls: list[str] = []
     slow_s = 3.5
+    # Answer to /nearest (the /ready probe): (HTTP status, OSRM code).
+    nearest: tuple[int, str] = (400, "NoSegment")
 
     def _send(self, status: int, body, content_type="application/json"):
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -114,7 +116,7 @@ class FakeOsrm(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         FakeOsrm.calls.append(self.path)
         if path.startswith("/nearest/"):
-            return self._send(400, {"code": "NoSegment", "message": "Could not find a matching segment"})
+            return self._send(self.nearest[0], {"code": self.nearest[1]})
         coords = path.rsplit("/", 1)[-1].split(";")
         mode = next((self.modes[c] for c in coords if c in self.modes), "ok")
         if mode == "slow":
@@ -136,10 +138,22 @@ class FakeOsrm(BaseHTTPRequestHandler):
                     {"distance": 76500.3, "duration": 5460.2}]
             total = (206500.5, 11580.3)
         pts = [[float(v) for v in c.split(",")] for c in coords]
+        legs = [{**l, "steps": [], "summary": "", "weight": l["duration"]} for l in legs]
+        geometry = {"type": "LineString", "coordinates": pts}
+        # code=Ok, but the body is broken (D1): the adapter must say "error", not crash.
+        if mode == "nolegs":
+            legs = []
+        elif mode == "onelegs":
+            legs = legs[:1]
+        elif mode == "negleg":
+            legs[0]["distance"] = -1.0
+        elif mode == "strleg":
+            legs[0]["duration"] = "6120.1"
+        elif mode == "nogeom":
+            geometry = {"type": "LineString", "coordinates": []}
         self._send(200, {"code": "Ok", "routes": [{
             "distance": total[0], "duration": total[1], "weight": total[1], "weight_name": "routability",
-            "legs": [{**l, "steps": [], "summary": "", "weight": l["duration"]} for l in legs],
-            "geometry": {"type": "LineString", "coordinates": pts}}],
+            "legs": legs, "geometry": geometry}],
             "waypoints": [{"location": p, "distance": snap, "name": "", "hint": "x"} for p in pts]})
 
     def log_message(self, *args):
@@ -266,7 +280,9 @@ def dead_svc(jwks_url):
 def _reset_fake():
     FakeOsrm.modes = {}
     FakeOsrm.calls = []
+    FakeOsrm.nearest = (400, "NoSegment")
     yield
+    FakeOsrm.nearest = (400, "NoSegment")
 
 
 # --- contract ----------------------------------------------------------------------------
