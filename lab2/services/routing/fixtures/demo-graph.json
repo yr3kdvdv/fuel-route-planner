@@ -1,0 +1,164 @@
+{
+ "meta": {
+  "description": "Синтетический граф для автономного адаптера routing (B4, #5). Не реальные дороги: длины и время рёбер заданы вручную, координаты нужны только для привязки точек. Подобран так, чтобы маршрут без остановки O→D был 10 800 с, через S — 11 580 с (пример detours-post-180-193). J — АЗС на встречной стороне трассы: 150 м по прямой от линии маршрута, но заезд через разворот на E.",
+  "units": "distance_m — метры, duration_s — секунды",
+  "oneway": "true — только from→to"
+ },
+ "nodes": {
+  "O": {
+   "lat": 47.1585,
+   "lon": 27.6014,
+   "note": "старт: Яссы (координаты примера контракта)"
+  },
+  "M": {
+   "lat": 46.43,
+   "lon": 27.4,
+   "note": "развязка на трассе"
+  },
+  "A": {
+   "lat": 46.063,
+   "lon": 27.2915,
+   "note": "трасса, направление на юг"
+  },
+  "A2": {
+   "lat": 46.063,
+   "lon": 27.291888,
+   "note": "трасса, направление на север, 30 м от A"
+  },
+  "J": {
+   "lat": 46.063,
+   "lon": 27.293442,
+   "note": "st-junction-demo: АЗС на встречной стороне, 150 м от A"
+  },
+  "E": {
+   "lat": 45.9896,
+   "lon": 27.2698,
+   "note": "съезд с разворотом, 10 км южнее A"
+  },
+  "E2": {
+   "lat": 45.9896,
+   "lon": 27.270188,
+   "note": "съезд, направление на север"
+  },
+  "D": {
+   "lat": 45.696,
+   "lon": 27.183,
+   "note": "финиш примера контракта"
+  },
+  "S": {
+   "lat": 46.57,
+   "lon": 26.91,
+   "note": "st-detour-demo"
+  },
+  "I": {
+   "lat": 46.9,
+   "lon": 27.0,
+   "note": "st-island-demo: дорога без связи с остальным графом"
+  },
+  "I2": {
+   "lat": 46.91,
+   "lon": 27.01,
+   "note": "остров"
+  }
+ },
+ "edges": [
+  {
+   "from": "O",
+   "to": "M",
+   "distance_m": 100000,
+   "duration_s": 5400,
+   "oneway": false
+  },
+  {
+   "from": "O",
+   "to": "S",
+   "distance_m": 130000,
+   "duration_s": 6120,
+   "oneway": false
+  },
+  {
+   "from": "S",
+   "to": "D",
+   "distance_m": 76500,
+   "duration_s": 5460,
+   "oneway": false
+  },
+  {
+   "from": "M",
+   "to": "A",
+   "distance_m": 50000,
+   "duration_s": 2700,
+   "oneway": true
+  },
+  {
+   "from": "A",
+   "to": "E",
+   "distance_m": 10000,
+   "duration_s": 540,
+   "oneway": true
+  },
+  {
+   "from": "E",
+   "to": "D",
+   "distance_m": 40000,
+   "duration_s": 2160,
+   "oneway": true
+  },
+  {
+   "from": "D",
+   "to": "E2",
+   "distance_m": 40000,
+   "duration_s": 2160,
+   "oneway": true
+  },
+  {
+   "from": "E2",
+   "to": "A2",
+   "distance_m": 10000,
+   "duration_s": 540,
+   "oneway": true
+  },
+  {
+   "from": "A2",
+   "to": "M",
+   "distance_m": 50000,
+   "duration_s": 2700,
+   "oneway": true
+  },
+  {
+   "from": "E",
+   "to": "E2",
+   "distance_m": 1000,
+   "duration_s": 120,
+   "oneway": true
+  },
+  {
+   "from": "A2",
+   "to": "A",
+   "distance_m": 500,
+   "duration_s": 60,
+   "oneway": true
+  },
+  {
+   "from": "E2",
+   "to": "J",
+   "distance_m": 9800,
+   "duration_s": 530,
+   "oneway": true
+  },
+  {
+   "from": "J",
+   "to": "A2",
+   "distance_m": 200,
+   "duration_s": 10,
+   "oneway": true
+  },
+  {
+   "from": "I",
+   "to": "I2",
+   "distance_m": 1500,
+   "duration_s": 120,
+   "oneway": false
+  }
+ ]
+}
