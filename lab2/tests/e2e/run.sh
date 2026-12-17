@@ -135,7 +135,9 @@ for s in catalog vehicle planner trip; do
     python -m frp_platform.migrate migrations >/dev/null
 done
 i=0
-until "$DOCKER" exec "$run-mq" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; do
+# As the rabbitmq user: a root probe that beats the server would create .erlang.cookie owned by
+# root (HOME=/var/lib/rabbitmq in the image) and the broker would fail with eacces.
+until "$DOCKER" exec -u rabbitmq "$run-mq" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -lt 120 ] || { echo "rabbitmq did not start"; exit 1; }; sleep 1
 done
 "$DOCKER" run -d --name "$run-auth" --network "$run" --network-alias auth $common -e SERVICE_NAME=auth \

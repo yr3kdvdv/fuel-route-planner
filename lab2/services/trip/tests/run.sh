@@ -38,9 +38,7 @@ trip_pw="$(pw)"; mq_pw="$(pw)"
 "$DOCKER" network create "$run" >/dev/null
 "$DOCKER" run -d --name "$run-pg" --network "$run" --env-file "$envfile" \
   --tmpfs /var/lib/postgresql/data:rw,size=256m frp/postgres:17.12-postgis3.7 >/dev/null
-# No tmpfs for the broker: on Linux a tmpfs mount is owned by root and RabbitMQ (its own user)
-# cannot read .erlang.cookie ("eacces", CI amd64 on a4c887f); Docker Desktop on the Mac allowed
-# it. The data lives in the container's anonymous volume, removed with -v by cleanup.
+# The broker's data lives in the anonymous volume its image declares; cleanup removes it with -v.
 "$DOCKER" run -d --name "$run-mq" --hostname frp-trip-mq --network "$run" --env-file "$envfile" \
   rabbitmq:4.1-management-alpine >/dev/null
 i=0
@@ -48,7 +46,10 @@ until "$DOCKER" exec "$run-pg" pg_isready -q -h 127.0.0.1 -U frp_admin -d postgr
   i=$((i + 1)); [ "$i" -lt 60 ] || { echo "test database did not start"; exit 1; }; sleep 1
 done
 i=0
-until "$DOCKER" exec "$run-mq" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; do
+# The probe runs as the rabbitmq user. The image sets HOME=/var/lib/rabbitmq, so a probe run as
+# root that starts before the server creates .erlang.cookie owned by root (0400) and the server
+# then fails with "Error when reading .erlang.cookie: eacces" (CI amd64 on a4c887f and 463cb0d).
+until "$DOCKER" exec -u rabbitmq "$run-mq" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -lt 90 ] || { echo "test broker did not start"; "$DOCKER" logs "$run-mq" | tail -20; exit 1; }; sleep 1
 done
 # a second database of the same role for the upgrade test (rows written before migration 0002)
