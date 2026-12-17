@@ -81,7 +81,10 @@ common="-e JWKS_URL=http://auth:8000/.well-known/jwks.json -e JWT_ISSUER=frp-aut
 # the road graph (a node every 500 m) is derived from the planner fixtures, not kept in Git
 "$DOCKER" run --rm --network none -v "$root/lab2/tests:/tests:ro" -v "$state:/out" frp/catalog-test:dev \
   python /tests/e2e/data/make_graph.py /out/e2e-graph.json
-chmod 644 "$state/e2e-graph.json"
+# No chmod here: the file belongs to the container user (svc, uid 10001) and is created 0644
+# (umask 022), readable by routing (same user). On Linux the runner user may not change the
+# mode of a file it does not own: `chmod` failed with "Operation not permitted" (CI amd64 on
+# 058b677); Docker Desktop on the Mac maps the owner to the host user and hid it.
 
 "$DOCKER" network create "$run" >/dev/null
 "$DOCKER" volume create "$run-pgdata" >/dev/null
