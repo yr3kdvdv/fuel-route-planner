@@ -5,8 +5,8 @@
 #   make down     stop and remove containers, keep data volumes
 #   make clean    down + delete volumes (clean state for the next `make up`)
 #   make unit     platform unit tests inside the service image (no network)
-#   make test     unit + catalog, import, vehicle and routing tests on live processes (throwaway DB, no OSRM)
-#   make contracts  OpenAPI/event schemas, embedded examples, catalog, import, vehicle and routing code vs. contract
+#   make test     unit + catalog, import, vehicle, routing and planner tests on live processes (throwaway DB, no OSRM)
+#   make contracts  OpenAPI/event schemas, embedded examples, catalog, import, vehicle, routing and planner code vs. contract
 #   make routing-osrm  routing against a real local OSRM graph (prepared by hand, see lab2/docs/routing-graph.md)
 #   make check    kit check (tools/check.py), independent of the application
 
@@ -17,7 +17,7 @@ COMPOSE := $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frp
 export COMPOSE
 PYTHON ?= python3
 
-.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test routing-osrm contracts check logs ps stats
+.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test routing-osrm contracts check logs ps stats
 
 doctor:
 	@DOCKER="$(DOCKER)" sh lab2/scripts/doctor.sh
@@ -48,7 +48,7 @@ unit:
 	  -v "$(CURDIR)/lab2/contracts:/contracts:ro" \
 	  -e PYTHONDONTWRITEBYTECODE=1 frp/vehicle:dev python -m pytest -q -p no:cacheprovider /tests
 
-test: unit catalog-test import-test vehicle-test routing-test
+test: unit catalog-test import-test vehicle-test routing-test planner-test
 
 # Own containers and network (frp-catalog-test-*), tmpfs database: does not touch `make up`.
 catalog-test:
@@ -67,6 +67,11 @@ vehicle-test:
 # No database, no network (--network none): fixed-data adapter, fake OSRM, dead OSRM.
 routing-test:
 	DOCKER="$(DOCKER)" sh lab2/tests/routing/run.sh
+
+# Own containers and network (frp-planner-test-*): live planner + catalog, vehicle and routing
+# (fixed planner graph), stub access component, fault proxies; tmpfs database. Does not touch `make up`.
+planner-test:
+	DOCKER="$(DOCKER)" sh lab2/tests/planner/run.sh
 
 # Real local OSRM on a graph outside Git (OSRM_DATA_DIR, see lab2/docs/routing-graph.md).
 routing-osrm:
