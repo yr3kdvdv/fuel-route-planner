@@ -32,13 +32,20 @@ cleanup() {
     echo "--- e2e failed (exit $code): last log lines ---"
     for c in trip planner; do echo "[$c]"; "$DOCKER" logs --tail 25 "$run-$c" 2>&1 || true; done
   fi
-  for c in $SERVICES; do "$DOCKER" rm -f "$run-$c" >/dev/null 2>&1 || true; done
+  # -v: also anonymous volumes the images declare (rabbitmq: /var/lib/rabbitmq); the named
+  # postgres volume is not touched by -v and is removed explicitly below
+  for c in $SERVICES; do "$DOCKER" rm -f -v "$run-$c" >/dev/null 2>&1 || true; done
   "$DOCKER" volume rm "$run-pgdata" >/dev/null 2>&1 || true
   "$DOCKER" network rm "$run" >/dev/null 2>&1 || true
   rm -rf "$dir"
   echo "e2e environment removed (containers, network, volume)"
 }
-trap cleanup EXIT INT TERM
+# One cleanup, on every way out. A signal ends the script (exit → the EXIT trap): with
+# `trap cleanup INT TERM` POSIX sh runs the handler and then CONTINUES with the next step
+# (seen in a TERM test: after cleanup it went on to "fault 3").
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "== build images (own Dockerfile per service)"
 "$DOCKER" build -q -t frp/postgres:17.12-postgis3.7 "$root/lab2/infra/postgres" >/dev/null
