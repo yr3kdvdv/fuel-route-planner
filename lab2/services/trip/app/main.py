@@ -460,7 +460,7 @@ COLUMNS = ("trip_id, owner_sub, status, route_version, plan_id, plan_status, sel
            " missed_station_id, watch_station_id, applied_event_id, route, stations, candidates,"
            " constraints, destination, fuel_base_l, fuel_base_along_m, fuel_source, last_position,"
            " miss_counter, off_counter, visited_station_id, behind_station_ids, pending_since,"
-           " pending_event_id, no_suitable_reason, last_error")
+           " pending_event_id, no_suitable_reason, last_error, fuel_manual_at")
 JSON_COLUMNS = {"route", "stations", "candidates", "constraints", "destination", "last_position",
                 "behind_station_ids", "no_suitable_reason", "last_error"}
 
@@ -560,7 +560,7 @@ async def create_trip(body: TripIn, request: Request, who: Principal = Depends(u
            "watch_station_id": watch, "applied_event_id": None, "fuel_base_along_m": 0.0,
            "fuel_source": "estimated", "last_position": None, "miss_counter": 0, "off_counter": 0,
            "visited_station_id": None, "behind_station_ids": [], "pending_since": None,
-           "pending_event_id": None, "last_error": None}
+           "pending_event_id": None, "last_error": None, "fuel_manual_at": None}
 
     def insert(conn):
         cols = [c.strip() for c in COLUMNS.split(",")]
@@ -623,16 +623,35 @@ async def select_stop(trip_id: TripPath, body: SelectIn, request: Request,
                        "watch_station_id": None, "miss_counter": 0, "visited_station_id": None}
         elif row["status"] == "off_route" and plan_state_new is not None:
             line = geo.Line(plan_state_new["route"]["coordinates"])
+            est = _fuel(row)  # the trip's own estimate now, with the latest manual correction
+            if abs(plan_state_new["fuel_base_l"] - est) > PLAN_FUEL_MATCH_L:
+                # the plan was asked with other litres (a correction came after it, review D8):
+                # its stations, arrivals and reasons are for a different tank
+                log.warning(f"plan_fuel_outdated plan_l={plan_state_new['fuel_base_l']} trip_l={est}",
+                            extra={"trip_id": trip_id, "code": "plan_fuel_outdated"})
+                raise ProblemError(422, "validation_failed",
+                                   f"План посчитан для другого остатка, сейчас ≈{_half_up(est, '0.1')} л. "
+                                   "Запросите новый план от текущей позиции.",
+                                   errors=[{"field": "plan_id", "code": "plan_fuel_outdated"}])
             lp = row["last_position"]
             if lp:
                 p = line.project(lp["lat"], lp["lon"])
                 lp = {**lp, "along_m": p.along_m, "cross_track_m": p.cross_track_m}
+            along_new = lp["along_m"] if lp else 0.0
+            probe = {**row, **{k: plan_state_new[k] for k in ("candidates", "constraints")},
+                     "fuel_base_l": est, "fuel_base_along_m": along_new}
+            if not _reaches(probe, body.station_id, along_new):
+                raise ProblemError(422, "validation_failed",
+                                   "С текущим остатком до этой АЗС не доехать с резервом.",
+                                   errors=[{"field": "station_id", "code": "beyond_range"}])
             # the destination is the trip's own and is never replaced by a plan (review D7)
+            # the fuel base is the trip's estimate (it matched the plan within PLAN_FUEL_MATCH_L),
+            # so a manual value is never replaced by the plan's number (review D8)
             changes = {**{k: plan_state_new[k] for k in ("plan_id", "plan_status", "route", "stations",
-                                                          "candidates", "constraints", "fuel_base_l")},
+                                                          "candidates", "constraints")},
                        "route_version": row["route_version"] + 1, "status": "active",
                        "selected_station_id": body.station_id, "watch_station_id": None,
-                       "fuel_base_along_m": lp["along_m"] if lp else 0.0, "fuel_source": "estimated",
+                       "fuel_base_l": est, "fuel_base_along_m": along_new, "fuel_source": row["fuel_source"],
                        "last_position": lp, "miss_counter": 0, "off_counter": 0,
                        "visited_station_id": None, "behind_station_ids": [], "last_error": None,
                        "no_suitable_reason": None}
@@ -697,6 +716,7 @@ def _needs_replan_after_manual(row: dict, along: float) -> bool:
 
 
 SAME_DESTINATION_M = 50.0
+PLAN_FUEL_MATCH_L = 0.1  # ≈ 1.4 km at 7 l/100 km: the plan was asked with the trip's current litres
 
 
 def _check_same_destination(row: dict, state: dict) -> None:
@@ -781,12 +801,19 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
         return status, answer, replan
 
     def process(conn, row):
-        if body.fuel_l_manual is not None and body.fuel_l_manual > Decimal(repr(float(row["constraints"]["tank_l"]))):
+        manual = body.fuel_l_manual
+        if manual is not None and manual > Decimal(repr(float(row["constraints"]["tank_l"]))):
             raise ProblemError(422, "validation_failed", "Остаток больше объёма бака.",
                                errors=[{"field": "fuel_l_manual", "code": "exceeds_tank"}])
         lp = row["last_position"]
         last = None if lp is None else rules.Last(lp["lat"], lp["lon"], datetime.fromisoformat(lp["recorded_at"]),
                                                    float(lp["along_m"]))
+        if manual is not None and ((last is not None and point.recorded_at <= last.recorded_at)
+                                   or (row["fuel_manual_at"] is not None and point.recorded_at <= row["fuel_manual_at"])):
+            # a correction from an older moment (a late delivery) must not override what the
+            # driver typed later (review D9): kept in positions, not applied
+            log.info(f"manual_fuel_outdated seq={body.seq}", extra={"trip_id": trip_id, "code": "manual_fuel_outdated"})
+            manual = None
         state = rules.State(status=row["status"], stations=_stations(row["stations"]),
                             selected_station_id=row["selected_station_id"],
                             watch_station_id=row["watch_station_id"], miss_counter=row["miss_counter"],
@@ -799,19 +826,19 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (trip_id, body.seq, point.lat, point.lon, point.accuracy_m, point.recorded_at, st.result,
              st.noise_reason, st.along_m, st.cross_track_m,
-             float(body.fuel_l_manual) if body.fuel_l_manual is not None else None,
+             float(body.fuel_l_manual) if body.fuel_l_manual is not None else None,  # the journal keeps what was sent
              row["route_version"], _rid()))
         changes: dict = {}
-        if body.fuel_l_manual is not None:
+        if manual is not None:
             base_along = st.along_m if st.result == "accepted" else _along(row)
-            changes.update(fuel_base_l=float(body.fuel_l_manual), fuel_base_along_m=base_along,
-                           fuel_source="manual")
+            changes.update(fuel_base_l=float(manual), fuel_base_along_m=base_along,
+                           fuel_source="manual", fuel_manual_at=point.recorded_at)
         if st.result == "noise":
             log.info(f"position_noise seq={body.seq} reason={st.noise_reason}",
                      extra={"trip_id": trip_id, "route_version": row["route_version"],
                             "reason": st.noise_reason})
             row = {**row, **changes}
-            if body.fuel_l_manual is not None and _needs_replan_after_manual(row, _along(row)):
+            if manual is not None and _needs_replan_after_manual(row, _along(row)):
                 return _manual_replan(conn, row, changes, _along(row)), "noise", True
             if changes:
                 _update(conn, trip_id, changes)
@@ -837,13 +864,13 @@ async def post_position(trip_id: TripPath, body: PositionIn, request: Request,
                     "recorded_at": body.recorded_at, "along_m": st.along_m}
             new = _begin_replan(conn, row, trigger="stop_missed", missed=st.missed_station_id,
                                 position=snap, fuel_l=fuel,
-                                fuel_source="manual" if body.fuel_l_manual is not None else "estimated",
+                                fuel_source="manual" if manual is not None else "estimated",
                                 behind=list(st.behind_station_ids), watch=st.next_watch_station_id,
                                 extra=changes)
             # the answer to the point that caused the miss shows its own counter (2), as in
             # contracts/examples/trips-positions-post-p3.json; the stored counter is reset
             return {**new, "miss_counter": rules.MISS_POINTS}, "accepted", True
-        if body.fuel_l_manual is not None and _needs_replan_after_manual(row, st.along_m):
+        if manual is not None and _needs_replan_after_manual(row, st.along_m):
             return _manual_replan(conn, row, changes, st.along_m, accuracy=point.accuracy_m), "accepted", True
         _update(conn, trip_id, changes)
         return row, "accepted", False

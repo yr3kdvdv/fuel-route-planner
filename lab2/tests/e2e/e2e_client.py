@@ -514,6 +514,13 @@ def manual_order_a():
            if 6 - (c["distance_to_station_m"] - done["last_position"]["along_m"]) * cons < 5 - 1e-9]
     check("ответ planner на 6 л", "нет недостижимых АЗС в списке", f"{done['status']} v{done['route_version']}, недостижимых {far}",
           not far)
+    # review D9: a late point (older recorded_at) with 19 l changes nothing
+    before = (get_trip(tok, tid)[1], sql("E2E_TRIP_DB", "SELECT count(*) FROM outbox WHERE trip_id = %s", (tid,))[0][0])
+    late = post_point(tok, tid, gps(7, s["manual_last_off"], 9 * 60 + 17, fuel_l_manual=19))
+    after = (get_trip(tok, tid)[1], sql("E2E_TRIP_DB", "SELECT count(*) FROM outbox WHERE trip_id = %s", (tid,))[0][0])
+    check("опоздавшая точка (09:17 после 09:20) с 19 л", "200 noise, версия, остаток, список и outbox без изменений",
+          f"{late[0]} {late[1]['position_result']} v{late[1]['route_version']} {late[1]['fuel_estimate_l']} л; без изменений: {after == before}",
+          late[0] == 200 and late[1]["position_result"] == "noise" and after == before)
 
 
 def off_route():
@@ -546,6 +553,21 @@ def off_route():
           f"план {so} {other.get('status')}; PUT {od[0]} {(od[1].get('errors') or [{}])[0].get('code')}; финиш {dest}",
           od[0] == 422 and (od[1].get("errors") or [{}])[0].get("code") == "other_destination"
           and abs(dest["lat"] - STATIONS["destination"]["lat"]) < 1e-9)
+    # review D8 with the real planner: a plan asked for 21.5 l, then the driver types 6 l
+    sp, stale = call("POST", f"{PLANNER}/v1/plans", body, tok)
+    m6 = post_point(tok, tid, gps(3, 50_500, 8 * 60 + 37, cross_m=420, fuel_l_manual=6))
+    put = call("PUT", f"{TRIP}/v1/trips/{tid}/selected-stop",
+               {"station_id": stale["candidates"][0]["station_id"], "expected_route_version": 1,
+                "plan_id": stale["plan_id"]}, tok)
+    _, p6 = call("POST", f"{PLANNER}/v1/plans", {**body, "fuel": {"fuel_l": 6}}, tok)
+    row = sql("E2E_TRIP_DB", "SELECT status, route_version, fuel_base_l, fuel_source FROM trips WHERE trip_id = %s", (tid,))[0]
+    check("план на 21.5 л, затем поправка 6 л, подтверждение старого плана",
+          "422 plan_fuel_outdated, поездка off_route v1 с 6 л manual; planner на 6 л — нет АЗС",
+          f"поправка {m6[0]} {m6[1]['fuel_estimate_l']} л; PUT {put[0]} {(put[1].get('errors') or [{}])[0].get('code')}; "
+          f"БД {row}; planner на 6 л: {p6.get('status')} {(p6.get('reason') or {}).get('code')}",
+          put[0] == 422 and (put[1].get("errors") or [{}])[0].get("code") == "plan_fuel_outdated"
+          and row == ("off_route", 1, 6.0, "manual") and p6.get("status") == "no_suitable_stations")
+    post_point(tok, tid, gps(4, 50_500, 8 * 60 + 40, cross_m=420, fuel_l_manual=21.5))  # the driver re-checks: 21.5 l
     sp, new_plan = call("POST", f"{PLANNER}/v1/plans", body, tok)
     first = new_plan["candidates"][0]["station_id"]
     r = call("PUT", f"{TRIP}/v1/trips/{tid}/selected-stop",

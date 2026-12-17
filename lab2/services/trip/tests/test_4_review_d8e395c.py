@@ -95,7 +95,8 @@ def test_d3_off_route_needs_a_new_plan_from_the_current_position(stand):
     ok = stand.trip.request("PUT", f"/v1/trips/{tid}/selected-stop", tok=stand.a,
                             body={"station_id": "st-node-170", "expected_route_version": 1, "plan_id": fresh})
     assert (ok.status, ok.json["status"], ok.json["route_version"], ok.json["plan_id"]) == (200, "active", 2, fresh)
-    assert ok.json["fuel_estimate_l"] == 21.5 and ok.json["last_position"]["along_m"] < 5
+    # the base is the trip's own estimate; the plan (21.5 l) only has to match it within 0.1 l (review D8)
+    assert ok.json["fuel_estimate_l"] == fuel_before and ok.json["last_position"]["along_m"] < 5
 
 
 def test_d4_repeated_seq_returns_the_earlier_result(stand):

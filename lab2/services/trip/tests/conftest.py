@@ -140,7 +140,9 @@ def plan(status="stop_required", fuel_l=25, plan_id=None, origin=None, start_off
         body["route"]["geometry"]["coordinates"] = [[origin[1], origin[0]]] + [c for c in COORDS if c[1] < cut]
         body["route"]["distance_m"] = 400_000 - start_offset
         for key in ("candidates", "excluded"):
-            body[key] = [{**x, "offset_along_route_m": x["offset_along_route_m"] - start_offset}
+            body[key] = [{**x, "offset_along_route_m": x["offset_along_route_m"] - start_offset,
+                          **({"distance_to_station_m": x["distance_to_station_m"] - start_offset}
+                             if "distance_to_station_m" in x else {})}
                          for x in body[key] if x["offset_along_route_m"] > start_offset]
         for rank, c in enumerate(body["candidates"], 1):
             c["rank"] = rank

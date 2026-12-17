@@ -264,7 +264,7 @@ def test_deviation_from_the_route_is_not_a_miss(stand):
     assert (r.status, r.code) == (422, "validation_failed")  # a new plan is required
     # the new plan is the one POST /v1/plans gives from where the driver is (rest.md; review D3)
     here = (b.json["last_position"]["lat"], b.json["last_position"]["lon"])
-    new_plan = stand.new_plan(origin=here, start_offset=170_800)
+    new_plan = stand.new_plan(origin=here, start_offset=170_800, fuel_l=b.json["fuel_estimate_l"])
     r = stand.trip.request("PUT", f"/v1/trips/{tid}/selected-stop", tok=stand.a,
                            body={"station_id": "st-node-2001", "expected_route_version": 1, "plan_id": new_plan})
     assert (r.status, r.json["status"], r.json["route_version"], r.json["plan_id"]) == (200, "active", 2, new_plan)

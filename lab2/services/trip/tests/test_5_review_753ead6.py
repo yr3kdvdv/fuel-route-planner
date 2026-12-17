@@ -144,14 +144,15 @@ def test_d7_after_off_route_the_new_plan_keeps_the_destination(stand):
         r = stand.trip.request("POST", f"/v1/trips/{tid}/positions", tok=stand.a, body=point(seq, along, hhmm, cross=420))
     here = (r.json["last_position"]["lat"], r.json["last_position"]["lon"])
     elsewhere = {"lat": DESTINATION["lat"] + 0.5, "lon": DESTINATION["lon"]}   # ~55 km north
-    other = stand.new_plan(origin=here, start_offset=50_500, destination=elsewhere)
+    fuel = r.json["fuel_estimate_l"]  # a plan is asked with the trip's current litres
+    other = stand.new_plan(origin=here, start_offset=50_500, destination=elsewhere, fuel_l=fuel)
     bad = stand.trip.request("PUT", f"/v1/trips/{tid}/selected-stop", tok=stand.a,
                              body={"station_id": "st-node-170", "expected_route_version": 1, "plan_id": other})
     assert (bad.status, bad.code) == (422, "validation_failed"), bad.json
     assert bad.json["errors"] == [{"field": "plan_id", "code": "other_destination"}]
     dest = stand.sql("SELECT destination, status, route_version FROM trips WHERE trip_id = %s", (tid,))[0]
     assert dest == (DESTINATION, "off_route", 1)
-    same = stand.new_plan(origin=here, start_offset=50_500)
+    same = stand.new_plan(origin=here, start_offset=50_500, fuel_l=fuel)
     ok = stand.trip.request("PUT", f"/v1/trips/{tid}/selected-stop", tok=stand.a,
                             body={"station_id": "st-node-170", "expected_route_version": 1, "plan_id": same})
     assert (ok.status, ok.json["route_version"]) == (200, 2)
