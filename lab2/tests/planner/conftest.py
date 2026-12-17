@@ -309,7 +309,10 @@ class Stand:
             # Shorter than the contract's 3/2/2 s so that the timeout tests run quickly; the
             # rules are the same (the defaults are checked in test_4 config).
             "ROUTING_TIMEOUT_S": "1.5", "CATALOG_TIMEOUT_S": "1", "VEHICLE_TIMEOUT_S": "1",
-            "AUTH_TIMEOUT_S": "1", "PLANNER_TIMEZONE": "Europe/Bucharest"}
+            "AUTH_TIMEOUT_S": "1", "PLANNER_TIMEZONE": "Europe/Bucharest",
+            # B6: no broker in this stand on purpose (the queue path is make e2e); planner stays
+            # ready, /ready shows checks.broker = "down" (contracts/README.md, section 7)
+            "RABBITMQ_URL": "amqp://frp:unused@127.0.0.1:1/frp"}
         self.planner = Service("planner", self.planner_env).start()
         self.seed()
 

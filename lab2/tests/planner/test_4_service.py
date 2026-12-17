@@ -18,8 +18,9 @@ def test_health_and_ready(stand):
     h = stand.planner.request("GET", "/health")
     assert h.status == 200 and h.json == {"status": "ok", "service": "planner"}
     r = stand.planner.request("GET", "/ready")
+    # B6: the broker is shown but not required (no broker in this stand)
     assert r.status == 200 and r.json == {"status": "ready", "service": "planner",
-                                          "checks": {"database": "up"}}
+                                          "checks": {"database": "up", "broker": "down"}}
 
 
 def test_openapi_has_the_contract_paths(stand):
@@ -95,7 +96,7 @@ def test_own_database_down(stand, tokens, contract):
     svc = Service("planner", env).start(wait="/health")
     try:
         ready = svc.request("GET", "/ready")
-        assert ready.status == 503 and ready.json["checks"] == {"database": "down"}
+        assert ready.status == 503 and ready.json["checks"] == {"database": "down", "broker": "down"}
         post = svc.request("POST", "/v1/plans", token=tokens["a"], body=plan_body())
         assert (post.status, post.code) == (503, "database_unavailable")
         assert_contract(contract, "/v1/plans", "POST", post)
@@ -136,8 +137,13 @@ def test_missing_configuration_names_the_variable_without_values():
     proc = subprocess.run([sys.executable, "-c", "import app.main"], cwd=DIRS["planner"], env=env,
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode != 0 and "ROUTING_TIMEOUT_S must be > 0" in proc.stderr
-    # the contract's budget is the default: routing 3 s, catalog and vehicle 2 s
+    # B6: the broker address is required too, named without its value
     del env["ROUTING_TIMEOUT_S"]
+    proc = subprocess.run([sys.executable, "-c", "import app.main"], cwd=DIRS["planner"], env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert proc.returncode != 0 and "RABBITMQ_URL" in proc.stderr
+    env["RABBITMQ_URL"] = "amqp://frp:secret-broker@127.0.0.1:1/frp"
+    # the contract's budget is the default: routing 3 s, catalog and vehicle 2 s
     code = ("import app.main as m; c = m.deps.cfg; "
             "print(c.routing_timeout_s, c.catalog_timeout_s, c.vehicle_timeout_s, m.BATCH_SIZE, m.MAX_BATCHES)")
     proc = subprocess.run([sys.executable, "-c", code], cwd=DIRS["planner"], env=env,

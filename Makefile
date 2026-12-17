@@ -5,9 +5,11 @@
 #   make down     stop and remove containers, keep data volumes
 #   make clean    down + delete volumes (clean state for the next `make up`)
 #   make unit     platform unit tests inside the service image (no network)
-#   make test     unit + catalog, import, vehicle, routing and planner tests on live processes (throwaway DB, no OSRM)
+#   make test     unit + catalog, import, vehicle, routing, planner and trip tests on live processes (throwaway DB, no OSRM)
 #   make contracts  OpenAPI/event schemas, embedded examples, catalog, import, vehicle, routing and planner code vs. contract
 #   make routing-osrm  routing against a real local OSRM graph (prepared by hand, see lab2/docs/routing-graph.md)
+#   make e2e      missed stop through RabbitMQ between separate containers: repeated StopMissed, planner crash
+#                 after COMMIT before ACK, late PlanReady v2 while v3 waits; DB and API compared (B6)
 #   make check    kit check (tools/check.py), independent of the application
 
 # Docker Desktop on macOS may not put docker in PATH: fall back to the app bundle.
@@ -17,7 +19,7 @@ COMPOSE := $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frp
 export COMPOSE
 PYTHON ?= python3
 
-.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test routing-osrm contracts check logs ps stats
+.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test trip-test routing-osrm e2e contracts check logs ps stats
 
 doctor:
 	@DOCKER="$(DOCKER)" sh lab2/scripts/doctor.sh
@@ -48,7 +50,7 @@ unit:
 	  -v "$(CURDIR)/lab2/contracts:/contracts:ro" \
 	  -e PYTHONDONTWRITEBYTECODE=1 frp/vehicle:dev python -m pytest -q -p no:cacheprovider /tests
 
-test: unit catalog-test import-test vehicle-test routing-test planner-test
+test: unit catalog-test import-test vehicle-test routing-test planner-test trip-test
 
 # Own containers and network (frp-catalog-test-*), tmpfs database: does not touch `make up`.
 catalog-test:
@@ -72,6 +74,16 @@ routing-test:
 # (fixed planner graph), stub access component, fault proxies; tmpfs database. Does not touch `make up`.
 planner-test:
 	DOCKER="$(DOCKER)" sh lab2/tests/planner/run.sh
+
+# Own containers and network (frp-trip-test-*): a live trip process, throwaway trip_db and RabbitMQ;
+# the test plays the access component and planner (HTTP and the bus). Does not touch `make up`.
+trip-test:
+	DOCKER="$(DOCKER)" sh lab2/services/trip/tests/run.sh
+
+# Own containers, network and volume (frp-e2e-*): postgres, rabbitmq, auth, catalog, vehicle, routing
+# (fixed e2e graph), planner, trip — each from its own Dockerfile; faults injected from outside. ~3 min.
+e2e:
+	DOCKER="$(DOCKER)" sh lab2/tests/e2e/run.sh
 
 # Real local OSRM on a graph outside Git (OSRM_DATA_DIR, see lab2/docs/routing-graph.md).
 routing-osrm:

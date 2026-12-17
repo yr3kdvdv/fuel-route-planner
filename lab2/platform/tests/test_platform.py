@@ -101,6 +101,20 @@ def test_health_and_ready():
                         "checks": {"database": "down"}}
 
 
+def test_optional_ready_check_is_shown_but_does_not_fail_ready():
+    # B6: the broker of planner and trip is visible in /ready but not required (README §7)
+    def client(db_up, broker_up):
+        app = create_app(SETTINGS, title="t", database=FakeDb(db_up),
+                         verifier=TokenVerifier(SETTINGS, jwk_client=FakeJwks()),
+                         optional_ready_checks={"broker": lambda: broker_up})
+        return TestClient(app, raise_server_exceptions=False)
+    r = client(True, False).get("/ready")
+    assert (r.status_code, r.json()["status"], r.json()["checks"]) == \
+        (200, "ready", {"database": "up", "broker": "down"})
+    r = client(False, True).get("/ready")
+    assert (r.status_code, r.json()["checks"]) == (503, {"database": "down", "broker": "up"})
+
+
 @pytest.mark.parametrize("headers,code", [
     ({}, "token_missing"),
     ({"Authorization": "Basic abc"}, "token_invalid"),
@@ -247,6 +261,26 @@ def test_run_returns_503_at_deadline_and_abandoned_write_rolls_back():
             break
         time.sleep(0.02)
     assert d.pool.log == ["rollback"]  # ... but the client saw 503, so nothing is committed
+
+
+def test_run_passes_the_request_id_into_the_worker_thread():
+    # B6: events and log lines written inside db.run carry the request's request_id
+    from frp_platform.logs import request_id_var
+    db = dbmod.Database.__new__(dbmod.Database)
+    db.query_timeout_s = 2
+    db._workers = __import__("concurrent.futures").futures.ThreadPoolExecutor(max_workers=1)
+
+    class Pool:
+        def connection(self):
+            import contextlib
+            return contextlib.nullcontext("conn")
+    db.pool = Pool()
+    token = request_id_var.set("0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05")
+    try:
+        assert db.run(lambda conn: request_id_var.get()) == "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05"
+    finally:
+        request_id_var.reset(token)
+        db._workers.shutdown()
 
 
 def test_run_commits_in_time():

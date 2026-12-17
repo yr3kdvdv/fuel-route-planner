@@ -72,6 +72,7 @@ migrate catalog; migrate vehicle; migrate planner
   -e PORT=8005 -e ON_BEHALF_ALLOWED_CALLERS=svc:trip \
   -e ROUTING_URL=http://routing:8003 -e CATALOG_URL=http://catalog:8002 -e VEHICLE_URL=http://vehicle:8004 \
   -e AUTH_TOKEN_URL=http://auth:8000/internal/v1/auth/service-token -e PLANNER_CLIENT_ID=svc:planner \
+  -e RABBITMQ_URL=amqp://frp:unused@127.0.0.1:1/frp \
   --env-file "$dir/planner.env" frp/planner:dev >/dev/null
 
 for pair in auth:8000 catalog:8002 vehicle:8004 routing:8003 planner:8005; do

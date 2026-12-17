@@ -9,7 +9,8 @@
 | `X-Request-ID`: берётся UUID клиента или шлюза, иначе создаётся новый. Возвращается в каждом ответе | `app.py` |
 | Ошибки `application/problem+json` с кодами контракта. 400 — синтаксис, неизвестное поле, `owner_id`. 422 — значения. Stack trace остаётся только в логе | `errors.py`, `app.py` |
 | Проверка JWT (RS256, `iss`, `aud`, `exp`) по JWKS компонента доступа и `X-On-Behalf-Of` с allowlist `ON_BEHALF_ALLOWED_CALLERS` | `auth.py` |
-| `GET /health`: процесс жив. `GET /ready`: своя БД отвечает за 2 с, иначе 503 `not_ready` | `app.py` |
+| `GET /health`: процесс жив. `GET /ready`: своя БД отвечает за 2 с, иначе 503 `not_ready`. `optional_ready_checks` (B6, брокер planner и trip) видны в `checks`, но готовность не снимают | `app.py` |
+| RabbitMQ для асинхронного пути (B6): топология `frp.events` / `.retry` / `.dlq`, публикация с подтверждением брокера и `mandatory`, потребитель с ручным ACK, ретранслятор `outbox`. `pika` ставят только planner и trip | `bus.py` |
 | Пул БД (не больше 5 соединений) стартует без БД и сам восстанавливается. Все запросы идут через `db.run(lambda conn: ...)` с пределом `DB_QUERY_TIMEOUT_S`: сбой или «замёрзшая» БД дают 503 `database_unavailable`, брошенная запись откатывается | `db.py` |
 | `json_number(gt=0, le=500)`: только JSON-число (строка `"50"` и `true` дают 400), в OpenAPI — `{"type": "number", "exclusiveMinimum": 0, "maximum": 500}` как в контракте | `types.py` |
 | `problem_responses(401, 404, ...)` и схема `userBearer`: OpenAPI операции совпадает с контрактом по кодам и `security`, все ошибки — `application/problem+json`. Схема Problem, коды по статусу, Health и Ready — копии `common.v1.json`, `make unit` их сверяет | `errors.py`, `auth.py`, `app.py` |

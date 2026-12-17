@@ -1,7 +1,8 @@
 """planner service (B5, #6): picks fuel stops along the route and explains every decision.
 
 Contract: lab2/contracts/openapi/planner.v1.json, rules in lab2/contracts/rest.md (planner).
-Own data: planner_db (plans). Other services are reached only through their APIs:
+Own data: planner_db (plans; B6: plan_requests and the PlanReady outbox). Other services are
+reached only through their APIs:
 
     POST /v1/plans
       1. vehicle  POST /v1/range (2 s)            ║ routing POST /internal/v1/routes (3 s)
@@ -26,6 +27,8 @@ Configuration (environment only, no secret is ever logged):
   ROUTING_TIMEOUT_S=3, CATALOG_TIMEOUT_S=2, VEHICLE_TIMEOUT_S=2, AUTH_TIMEOUT_S=2
   PLANNER_TIMEZONE=Europe/Bucharest       IANA zone of the plan (display, created_at)
   CORRIDOR_LIMIT=200, DETOUR_BATCH_SIZE=25, DETOUR_MAX_BATCHES=4
+  RABBITMQ_URL (required), PLANNER_LEASE_S=15, PLANNER_RETRY_DELAYS_S=5,30, PLANNER_BUSY_RETRY_S=5,
+  PLANNER_DB_RETRY_S=30, PLANNER_FAULT (test only: crash_after_commit) — B6, see app/replan.py
   plus the template's DATABASE_URL, JWKS_URL, JWT_ISSUER, ON_BEHALF_ALLOWED_CALLERS=svc:trip
 """
 from __future__ import annotations
@@ -36,6 +39,7 @@ import logging
 import os
 import re
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
@@ -101,7 +105,31 @@ deps = Deps(DepConfig(
     vehicle_timeout_s=_positive("VEHICLE_TIMEOUT_S", "2"),
     auth_timeout_s=_positive("AUTH_TIMEOUT_S", "2")))
 
-app = create_app(settings, title="planner · планировщик заправок", not_found_code="plan_not_found")
+# B6 (#7): the recalculation after a missed stop arrives through RabbitMQ (app.replan)
+RABBITMQ_URL = _env("RABBITMQ_URL")
+LEASE_S = _positive("PLANNER_LEASE_S", "15")
+FAULT = os.environ.get("PLANNER_FAULT", "").strip() or None  # test only: crash_after_commit
+if FAULT not in (None, "crash_after_commit"):
+    raise ConfigError("environment variable PLANNER_FAULT must be empty or crash_after_commit")
+try:
+    RETRY_DELAYS_MS = [int(float(x) * 1000) for x in _env("PLANNER_RETRY_DELAYS_S", "5,30").split(",")]
+except ValueError:
+    raise ConfigError("environment variable PLANNER_RETRY_DELAYS_S must be numbers, e.g. 5,30") from None
+if len(RETRY_DELAYS_MS) != 2 or min(RETRY_DELAYS_MS) <= 0:
+    raise ConfigError("environment variable PLANNER_RETRY_DELAYS_S needs two delays > 0 (after attempt 1 and 2)")
+BUSY_RETRY_MS = int(_positive("PLANNER_BUSY_RETRY_S", "5") * 1000)
+DB_RETRY_MS = int(_positive("PLANNER_DB_RETRY_S", "30") * 1000)
+
+
+class _Background:
+    loop = None
+    relay = None
+    consumer = None
+
+
+bg = _Background()
+app = create_app(settings, title="planner · планировщик заправок", not_found_code="plan_not_found",
+                 optional_ready_checks={"broker": lambda: bool(bg.consumer and bg.consumer.up)})
 
 
 # The same rule for every JSON number literal as in vehicle (services/vehicle/app/main.py):
@@ -509,7 +537,7 @@ def _nums(obj: dict, names) -> bool:
     return isinstance(obj, dict) and all(_is_num(obj.get(n)) and obj[n] >= 0 for n in names)
 
 
-async def _vehicle(body: PlanIn, owner: str, rid: str) -> dict:
+async def _vehicle(body: PlanIn, owner: str, rid: str, *, on_behalf_always: bool = False) -> dict:
     req = {"reserve_l": body.reserve_l, "fuel": body.fuel.as_body(), "distances_m": []}
     if "vehicle_id" in body.model_fields_set:
         req["vehicle_id"] = body.vehicle_id
@@ -517,7 +545,8 @@ async def _vehicle(body: PlanIn, owner: str, rid: str) -> dict:
     else:
         req.update(fuel_type=body.vehicle.fuel_type, tank_l=body.vehicle.tank_l,
                    consumption_l_per_100km=body.vehicle.consumption_l_per_100km)
-        on_behalf = None
+        # B6: during a recalculation every call to vehicle carries the trip owner (rest.md)
+        on_behalf = owner if on_behalf_always else None
     try:
         status, data = await deps.range(req, on_behalf, rid)
     except DepTimeout:
@@ -619,8 +648,11 @@ async def _detour_batch(body: PlanIn, batch: list[dict], rid: str):
     return found, unchecked, True
 
 
-async def _detours(body: PlanIn, stations: list[dict], fuel_type: str, rid: str):
-    routable = [s for s in stations if fuel_type in s["fuel_types"]]
+async def _detours(body: PlanIn, stations: list[dict], fuel_type: str, rid: str,
+                   behind: frozenset[str] = frozenset()):
+    # stations behind the position (StopMissed.behind_station_ids) are excluded by id: no
+    # road check is spent on them
+    routable = [s for s in stations if fuel_type in s["fuel_types"] and s["station_id"] not in behind]
     cap = BATCH_SIZE * MAX_BATCHES
     # beyond one wave: an honest gap, caused by the planner's own limit, not by routing (D9)
     unchecked = {s["station_id"]: "capacity" for s in routable[cap:]}
@@ -660,7 +692,26 @@ def _public(body: dict) -> dict:
           responses=problem_responses(400, 401, 404, 422, 502, 503, 504))
 async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(user_principal)):
     rid = request_id_var.get()
-    vehicle_task = asyncio.ensure_future(_vehicle(body, who.sub, rid))
+    full = await compute(body, who.sub, rid)
+    # db.run blocks up to DB_QUERY_TIMEOUT_S: run it off the event loop
+    await run_in_threadpool(request.app.state.db.run, lambda conn: store_plan(conn, full, who.sub, rid))
+    return _public(full)
+
+
+def store_plan(conn, full: dict, owner: str, rid: str) -> None:
+    conn.execute(
+        "INSERT INTO plans (plan_id, owner_sub, status, request_id, created_at, body)"
+        " VALUES (%s, %s, %s, %s, %s, %s)",
+        (full["plan_id"], owner, full["status"], rid if UUID_RE.fullmatch(rid or "") else None,
+         full["created_at"], Jsonb(full)))
+
+
+async def compute(body: PlanIn, owner: str, rid: str, *, behind: frozenset[str] = frozenset(),
+                  recalculation: bool = False) -> dict:
+    """The whole calculation of one plan (POST /v1/plans and the StopMissed recalculation):
+    → the InternalPlan body with a new plan_id, not yet stored. Raises ProblemError with the
+    contract codes. `behind` — station ids excluded with behind_position (StopMissed.v1)."""
+    vehicle_task = asyncio.ensure_future(_vehicle(body, owner, rid, on_behalf_always=recalculation))
     route_task = asyncio.ensure_future(_base_route(body, rid))
     done = await asyncio.gather(vehicle_task, route_task, return_exceptions=True)
     for result in done:  # the driver's input (vehicle) first, then the route
@@ -686,7 +737,7 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
 
     buffer_m = body.corridor_buffer_m if body.corridor_buffer_m is not None else DEFAULT_BUFFER_M
     stations = await _corridor(route["geometry"], buffer_m, rid)
-    detours, unchecked = await _detours(body, stations, vehicle.fuel_type, rid)
+    detours, unchecked = await _detours(body, stations, vehicle.fuel_type, rid, behind)
     departure = datetime.fromisoformat(body.departure_at)
     try:
         result = planning.evaluate(planning.Inputs(
@@ -694,7 +745,7 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
             route_duration_s=exact(route["duration_s"]), departure=departure,
             max_detour_min=exact(body.max_detour_min), plan_timezone=PLAN_TZ,
             stations=stations, detours=detours, unchecked=unchecked,
-            capacity=BATCH_SIZE * MAX_BATCHES))
+            capacity=BATCH_SIZE * MAX_BATCHES, behind_ids=behind))
     except OverflowError:
         # an engine duration so large that the arrival is past the calendar: input-like error
         raise ProblemError(422, "validation_failed", "Время прибытия выходит за пределы календаря.",
@@ -722,17 +773,11 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
     for item in full["candidates"] + full["excluded"]:
         item["location"] = {"lat": float(item["location"]["lat"]), "lon": float(item["location"]["lon"])}
     Plan.model_validate(full)  # the contract rules hold before anything is stored
-
-    # db.run blocks up to DB_QUERY_TIMEOUT_S: run it off the event loop
-    await run_in_threadpool(request.app.state.db.run, lambda conn: conn.execute(
-        "INSERT INTO plans (plan_id, owner_sub, status, request_id, created_at, body)"
-        " VALUES (%s, %s, %s, %s, %s, %s)",
-        (plan_id, who.sub, result["status"], rid if rid != "-" else None, created, Jsonb(full))))
     log.info(f"plan_created plan_id={plan_id} status={result['status']} "
              f"candidates={len(result['candidates'])} excluded={len(result['excluded'])} "
              f"unchecked={len(result['unchecked_station_ids'])} completeness={result['completeness']}",
              extra={"code": result["status"], "count": len(stations)})
-    return _public(full)
+    return full
 
 
 def _load(request: Request, plan_id: str, owner: str) -> dict:
@@ -769,3 +814,36 @@ def get_plan_internal(plan_id: PlanIdPath, request: Request,
         raise ProblemError(400, "on_behalf_of_required", "Нужен заголовок X-On-Behalf-Of.")
     owner = resolve_owner("service", who.sub, obo, request.app.state.settings.on_behalf_allowed_callers)
     return _load(request, plan_id, owner)
+
+
+# --- background: StopMissed consumer and PlanReady relay (B6, #7) ------------------------------
+# Started with the process (lifespan), never at import: make contracts imports this module.
+_template_lifespan = app.router.lifespan_context
+
+
+@asynccontextmanager
+async def _lifespan(a):
+    from frp_platform import bus  # noqa: PLC0415
+
+    from . import replan  # noqa: PLC0415
+
+    async with _template_lifespan(a):
+        bg.loop = asyncio.get_running_loop()
+        bg.relay = bus.OutboxRelay(a.state.db, RABBITMQ_URL, name="planner-relay")
+        worker = replan.Worker(db=a.state.db, compute=compute, store_plan=store_plan, plan_in=PlanIn,
+                               loop_ref=lambda: bg.loop, relay_ref=lambda: bg.relay, timezone=PLAN_TZ,
+                               lease_s=LEASE_S, delays_ms=RETRY_DELAYS_MS, busy_ms=BUSY_RETRY_MS,
+                               db_retry_ms=DB_RETRY_MS, fault=FAULT)
+        bg.consumer = bus.Consumer(RABBITMQ_URL, replan.STOP_MISSED_QUEUE, replan.STOP_MISSED_KEY,
+                                   worker.handle, prefetch=1, name="planner-consumer")
+        if FAULT:
+            log.warning(f"test fault point enabled: {FAULT}", extra={"code": "fault_enabled"})
+        bg.relay.start()
+        bg.consumer.start()
+        yield
+        bg.consumer.close()
+        bg.relay.close()
+        await deps.close()
+
+
+app.router.lifespan_context = _lifespan
