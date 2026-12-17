@@ -9,11 +9,10 @@ Own data: planner_db (plans). Other services are reached only through their APIs
       2. catalog  POST /internal/v1/stations/corridor (2 s), without a fuel filter
       3. fuel filter, then routing POST /internal/v1/detours: ≤ 25 stations per call,
          ≤ 4 calls in parallel (3 s)
-      3a. vehicle_id only: two vehicle /v1/range calls in parallel (2 s) with the routed
-         distances — vehicle decides on the exact stored profile (its API gives doubles)
       4. app.planning: reachability, detour limit, local opening hours, order, explanations
       5. one INSERT into planner_db; the answer is the stored plan
-    Budget 3 + 2 + 3 = 8 s (+ 2 s for vehicle_id; + the service token, cached).
+    Budget 3 + 2 + 3 = 8 s (+ the service token, cached). vehicle is asked once: one
+    version of the profile for the whole plan, even if it is edited meanwhile.
 
 Three outcomes are never mixed up (contracts/README.md, section 4): "no suitable stations"
 (200, status=no_suitable_stations, reason), "could not calculate" (502/504 problem+json) and
@@ -38,7 +37,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, localcontext
+from decimal import Decimal
 from fractions import Fraction
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -612,8 +611,7 @@ async def _detour_batch(body: PlanIn, batch: list[dict], rid: str):
         st = r.get("status") if r else None
         if st == "ok" and _nums(r, OK_FIELDS) and _is_num(r.get("detour_s")):
             found[s["station_id"]] = {"status": "ok", "base_duration_s": exact(base["duration_s"]),
-                                      **{k: exact(r[k]) for k in OK_FIELDS + ("detour_s",)},
-                                      "raw": {k: r[k] for k in OK_FIELDS}}  # decimal text
+                                      **{k: exact(r[k]) for k in OK_FIELDS + ("detour_s",)}}
         elif st == "no_route":
             found[s["station_id"]] = {"status": "no_route"}
         else:
@@ -640,46 +638,6 @@ async def _detours(body: PlanIn, stations: list[dict], fuel_type: str, rid: str)
         raise _fail(504, *ROUTING_SLOW, reason="all_batches") if timeout else \
             _fail(502, *ROUTING_DOWN, reason="all_batches")
     return found, unchecked
-
-
-async def _range_call(req: dict, owner: str, rid: str, n: int) -> list[dict]:
-    try:
-        status, data = await deps.range(req, owner, rid)
-    except DepTimeout:
-        raise _fail(504, "vehicle_timeout", "Сервис профиля авто не ответил вовремя.", "timeout")
-    except DepDown as exc:
-        raise _fail(502, "vehicle_error", "Сервис профиля авто недоступен.", str(exc)[:60])
-    if status == 404:  # the profile was deleted between the two calls
-        raise ProblemError(404, "vehicle_not_found", "Профиль автомобиля не найден.")
-    arrivals = data.get("arrivals") if isinstance(data, dict) else None
-    if status != 200 or not isinstance(arrivals, list) or len(arrivals) != n or not all(
-            isinstance(a, dict) and isinstance(a.get("reachable"), bool)
-            and _is_num(a.get("fuel_at_arrival_l")) for a in arrivals):
-        raise _fail(502, "vehicle_error", "Сервис профиля авто ответил ошибкой.", f"http_{status}")
-    return arrivals
-
-
-async def _profile_verdicts(body: PlanIn, owner: str, rid: str, base_m: Decimal,
-                            detours: dict) -> planning.Verdicts:
-    """For vehicle_id the exact tank and consumption live only in vehicle_db; its API gives
-    doubles. So vehicle decides: one /v1/range with the driver's fuel for the finish and every
-    station, one with a full tank for "after refuel reaches the finish", in parallel (2 s).
-    The literal decimal text of the routing distances is sent, no float on the way."""
-    ok = [(sid, d) for sid, d in detours.items() if d["status"] == "ok"]
-    with localcontext() as ctx:
-        ctx.prec = 100  # exact difference of two ≤ 34-digit decimals
-        rest = [max(Decimal(0), d["raw"]["distance_via_station_m"] - d["raw"]["distance_to_station_m"])
-                for _, d in ok]
-    common = {"vehicle_id": body.vehicle_id, "reserve_l": body.reserve_l}
-    now, full = await asyncio.gather(
-        _range_call({**common, "fuel": body.fuel.as_body(),
-                     "distances_m": [base_m] + [d["raw"]["distance_to_station_m"] for _, d in ok]},
-                    owner, rid, len(ok) + 1),
-        _range_call({**common, "fuel": {"full_tank": True}, "distances_m": rest}, owner, rid, len(ok)))
-    return planning.Verdicts(
-        destination=(exact(now[0]["fuel_at_arrival_l"]), now[0]["reachable"]),
-        stations={sid: (exact(a["fuel_at_arrival_l"]), a["reachable"]) for (sid, _), a in zip(ok, now[1:])},
-        after_refuel={sid: a["reachable"] for (sid, _), a in zip(ok, full)})
 
 
 # --- operations -----------------------------------------------------------------------------
@@ -710,9 +668,10 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
     v, route = done
     by_profile = "vehicle_id" in body.model_fields_set
     if by_profile:
-        # vehicle publishes tank and consumption as JSON doubles; a stored 7.0000000000000001
-        # comes back as 7.0. These numbers are used for display only; every verdict for a
-        # profile comes from vehicle's exact arithmetic below (_profile_verdicts).
+        # The profile as vehicle publishes it in this one answer (JSON numbers, doubles): the
+        # whole plan uses this single version, even if the profile is edited meanwhile (Codex
+        # review of f4f49a9, D6). A stored 7.0000000000000001 is published as 7.0 and planned
+        # as 7.0, the value the driver sees in the profile (decision of the lead, B5).
         fuel_type, tank, cons = v["fuel_type"], exact(v["tank_l"]), exact(v["consumption_l_per_100km"])
     else:
         # The driver's own numbers, exactly as typed (Codex review of 312faa7, D1): not the
@@ -727,15 +686,13 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
     buffer_m = body.corridor_buffer_m if body.corridor_buffer_m is not None else DEFAULT_BUFFER_M
     stations = await _corridor(route["geometry"], buffer_m, rid)
     detours, unchecked = await _detours(body, stations, vehicle.fuel_type, rid)
-    verdicts = (await _profile_verdicts(body, who.sub, rid, route["distance_m"], detours)
-                if by_profile else None)
     departure = datetime.fromisoformat(body.departure_at)
     try:
         result = planning.evaluate(planning.Inputs(
             vehicle=vehicle, route_distance_m=exact(route["distance_m"]),
             route_duration_s=exact(route["duration_s"]), departure=departure,
             max_detour_min=exact(body.max_detour_min), plan_timezone=PLAN_TZ,
-            stations=stations, detours=detours, unchecked=unchecked, verdicts=verdicts))
+            stations=stations, detours=detours, unchecked=unchecked))
     except OverflowError:
         # an engine duration so large that the arrival is past the calendar: input-like error
         raise ProblemError(422, "validation_failed", "Время прибытия выходит за пределы календаря.",

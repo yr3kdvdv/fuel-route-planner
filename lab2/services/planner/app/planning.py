@@ -140,16 +140,6 @@ class Inputs:
     detours: dict[str, dict]                 # station_id -> routing result, numbers exact
     unchecked: dict[str, str] = field(default_factory=dict)  # station_id -> timeout|error
     behind_ids: frozenset[str] = frozenset()
-    verdicts: Verdicts | None = None
-
-
-@dataclass
-class Verdicts:
-    """Decisions taken by vehicle itself (planning by vehicle_id): its arithmetic runs on the
-    exact stored profile, the planner only sees doubles. Litres are vehicle's numbers."""
-    destination: tuple[Fraction, bool]                 # fuel at the finish, reachable
-    stations: dict[str, tuple[Fraction, bool]]         # station_id -> fuel at arrival, reachable
-    after_refuel: dict[str, bool]                      # station_id -> full tank reaches the finish
 
 
 class NoCandidatesButUnchecked(Exception):
@@ -215,10 +205,9 @@ def evaluate(inp: Inputs) -> dict:
         arrival = inp.departure + timedelta(seconds=float(to_s))
         arrival_local = _local(arrival, st["timezone"])
         h = hours.at_arrival(st["opening_hours"], arrival, st["timezone"])
-        ver = inp.verdicts
-        fuel_at, reaches = ver.stations[sid] if ver else (v.at(to_m), v.reaches(to_m))
+        fuel_at = v.at(to_m)
         reasons = []
-        if not reaches:
+        if not v.reaches(to_m):
             reasons.append("below_reserve_at_arrival")
         if detour_s > limit_s:
             reasons.append("detour_exceeds_limit")
@@ -239,15 +228,15 @@ def evaluate(inp: Inputs) -> dict:
             if "below_reserve_at_arrival" in reasons:
                 if fuel_at < 0:
                     why.append(f"топлива не хватит даже доехать (расчётный остаток {plain(fuel_at)} л)")
-                elif fuel_at >= v.reserve_l:
-                    # vehicle's exact verdict for a profile; its double rounds 4.9999999999999998 to 5
-                    why.append(f"остаток при прибытии меньше резерва {plain(v.reserve_l)} л на величину "
-                               f"ниже точности числа (≈{plain(fuel_at)} л) — решение профиля vehicle")
                 else:
-                    why.append(f"при прибытии останется {plain(fuel_at)} л, это меньше резерва "
-                               f"{plain(v.reserve_l)} л; на экране запас ≈{half_up(v.range_m / 1000, 0)} км, "
-                               f"но решение принято по неокруглённым {half_up(v.range_m, 2)} м "
-                               f"< {plain(to_m)} м")
+                    # The decision compares litres exactly; a rounded distance comparison could
+                    # read "200000.00 м < 200000 м" (Codex review of f4f49a9, D8). Litres from
+                    # decimal inputs always have a finite decimal form, so plain() is exact.
+                    left, reserve = plain(fuel_at), plain(v.reserve_l)
+                    shown = (f"останется {left} л, это меньше резерва {reserve} л" if left != reserve
+                             else f"останется чуть меньше резерва {reserve} л")
+                    why.append(f"при прибытии {shown} (точное сравнение до округления); на экране "
+                               f"≈{litres_text(fuel_at)} и запас ≈{half_up(v.range_m / 1000, 0)} км")
             if "detour_exceeds_limit" in reasons:
                 why.append(f"по прямой {half_up(st['distance_from_line_m'], 0)} м от трассы, но заезд по "
                            f"дорогам добавляет {detour_min} мин ({plain(detour_s)} с) при лимите "
@@ -263,8 +252,7 @@ def evaluate(inp: Inputs) -> dict:
                                    "fuel_at_arrival": f"≈{litres_text(fuel_at)} (ниже резерва)"}
             excluded.append(item)
             continue
-        after_ok = (ver.after_refuel[sid] if ver else
-                    (v.tank_l - v.reserve_l) * M_PER_100KM >= (via_m - to_m) * v.consumption)
+        after_ok = (v.tank_l - v.reserve_l) * M_PER_100KM >= (via_m - to_m) * v.consumption
         warnings = []
         if h.status == "unknown":
             warnings.append("hours_unknown")
@@ -301,8 +289,8 @@ def evaluate(inp: Inputs) -> dict:
     if unchecked and not candidates:
         raise NoCandidatesButUnchecked("timeout" in inp.unchecked.values(), unchecked)
 
-    fuel_dest, no_stop = (inp.verdicts.destination if inp.verdicts else
-                          (v.at(inp.route_distance_m), v.reaches(inp.route_distance_m)))
+    fuel_dest = v.at(inp.route_distance_m)
+    no_stop = v.reaches(inp.route_distance_m)
     reason = None
     if no_stop:
         status = "reachable_without_stop"

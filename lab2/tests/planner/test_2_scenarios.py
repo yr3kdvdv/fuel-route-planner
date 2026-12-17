@@ -109,7 +109,8 @@ def test_reserve_boundary_is_decided_before_rounding(stand, tokens, contract):
     assert ok["fuel_at_arrival_l"] == 5.001 and ok["display"]["fuel_at_arrival"] == "≈5.0 л"
     assert low["fuel_at_arrival_l"] == 4.994
     assert low["display"] == {"distance": "285.8 км", "fuel_at_arrival": "≈5.0 л (ниже резерва)"}
-    assert "4.994" in low["explanation"] and "285714.29" in low["explanation"]
+    # the decision is told as the exact litre comparison, not as a rounded distance one (D8)
+    assert "останется 4.994 л, это меньше резерва 5 л" in low["explanation"]
     fact("граница резерва, 25 л", "285.7 км → 5.001 л допущена; 285.8 км → 4.994 л исключена",
          f"2857: {ok['fuel_at_arrival_l']} л кандидат; 2858: {low['fuel_at_arrival_l']} л {low['reasons']}")
 
@@ -265,24 +266,28 @@ def test_request_id_travels_through_all_dependencies(stand, tokens, contract):
          f"{rid[:8]}… во всех 4 журналах")
 
 
-def test_profile_precision_is_decided_by_vehicle(stand, tokens, contract):
-    # Codex review of 312faa7, D1 for vehicle_id: the profile stores 7.0000000000000001
-    # exactly (numeric), but vehicle's JSON gives the double 7.0. 19 l, reserve 5:
-    # at 200 000 m the exact rest is 19 − 14.0000000000000002 = 4.9999999999999998 < 5.
+def test_profile_is_planned_as_vehicle_publishes_it(stand, tokens, contract):
+    # Decision of the lead after Codex review of f4f49a9 (D6, D7): the planner asks vehicle
+    # once and plans the whole route on that one answer. vehicle stores 7.0000000000000001
+    # exactly but publishes the JSON double 7.0 (also in GET /v1/vehicles/{id}); the plan
+    # uses 7.0 — what the driver sees in the profile. 19 l: at 200 000 m exactly 5 l are left.
+    # Manual input keeps its full precision (test_5_review_312faa7, D1).
     raw = json.dumps({"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": "C",
                       "label": "exact"}).replace('"C"', "7.0000000000000001").encode()
     r = stand.vehicle.request("POST", "/v1/vehicles", token=tokens["a"], raw=raw)
     assert r.status == 201, r.text
-    assert r.json["consumption_l_per_100km"] == 7.0  # the double the planner would see
+    shown = stand.vehicle.request("GET", f"/v1/vehicles/{r.json['vehicle_id']}", token=tokens["a"])
+    assert shown.json["consumption_l_per_100km"] == 7.0
     body = plan_body(vehicle=None, vehicle_id=r.json["vehicle_id"], fuel={"fuel_l": 19})
     stand.proxy["vehicle"].reset()
-    p = post(stand, tokens, contract, body).json
-    ex = by_id(p["excluded"])
-    for sid in ("st-node-2001", "st-node-2002"):
-        assert ex[sid]["reasons"] == ["below_reserve_at_arrival"], sid
-        assert "ниже точности числа" in ex[sid]["explanation"]
-    assert ids(p["candidates"]) == ["st-node-170"]
-    # one call before routing, then two in parallel with the routed distances
-    assert [h.get("x-on-behalf-of") for h in stand.proxy["vehicle"].headers] == [USER_A] * 3
-    fact("профиль с расходом 7.0000000000000001, 19 л", "2001/2002 исключены (4.9999999999999998 < 5)",
-         f"исключены {ex['st-node-2001']['reasons']}, кандидаты {ids(p['candidates'])}")
+    created = post(stand, tokens, contract, body).json
+    internal = stand.planner.request("GET", f"/internal/v1/plans/{created['plan_id']}", token=tokens["trip"],
+                                     headers={"X-On-Behalf-Of": USER_A}).json
+    assert internal["constraints"]["consumption_l_per_100km"] == shown.json["consumption_l_per_100km"]
+    cand = by_id(created["candidates"])
+    assert cand["st-node-2001"]["fuel_at_arrival_l"] == 5 and "ровно резерв" in cand["st-node-2001"]["explanation"]
+    assert [h.get("x-on-behalf-of") for h in stand.proxy["vehicle"].headers] == [USER_A]  # one call
+    fact("профиль: хранится 7.0000000000000001, vehicle показывает 7.0; 19 л",
+         "план по 7.0 (как видит водитель), один вызов vehicle",
+         f"расход в плане {internal['constraints']['consumption_l_per_100km']}, 2001: "
+         f"{cand['st-node-2001']['fuel_at_arrival_l']} л, вызовов vehicle {len(stand.proxy['vehicle'].headers)}")
