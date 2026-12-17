@@ -99,7 +99,7 @@ class FakeOsrm(BaseHTTPRequestHandler):
     calls: list[str] = []
     slow_s = 3.5
     # Answer to /nearest (the /ready probe): (HTTP status, OSRM code).
-    nearest: tuple[int, str] = (400, "NoSegment")
+    nearest: tuple = (400, "NoSegment")
 
     def _send(self, status: int, body, content_type="application/json"):
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -116,6 +116,7 @@ class FakeOsrm(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         FakeOsrm.calls.append(self.path)
         if path.startswith("/nearest/"):
+            # nearest = (status, code); code may be a list or dict to test a broken body
             return self._send(self.nearest[0], {"code": self.nearest[1]})
         coords = path.rsplit("/", 1)[-1].split(";")
         mode = next((self.modes[c] for c in coords if c in self.modes), "ok")
@@ -129,6 +130,8 @@ class FakeOsrm(BaseHTTPRequestHandler):
             return self._send(500, {"code": "InternalError"})
         if mode == "notjson":
             return self._send(502, b"<html>bad gateway</html>", "text/html")
+        if mode in ("codelist", "codedict"):  # D4: code is not a string
+            return self._send(500, {"code": [] if mode == "codelist" else {}})
         snap = 5000.0 if mode == "far" else 3.6
         if len(coords) == 2:
             legs = [{"distance": 200000.4, "duration": 10800.1}]

@@ -176,3 +176,35 @@ def test_d2_ready_checks_status_and_code(stub_svc):
         seen.append(f"{nearest[0]} {nearest[1]} → {ready.status}")
     record("osrm-stub", "D2: /ready при ответах OSRM на /nearest",
            "500 InternalError → 503, после восстановления 200", "; ".join(seen))
+
+
+# --- review round 2 (Codex, c95cfc5) --------------------------------------------------------
+
+def test_d4_code_not_a_string(stub_svc, tokens, contract):
+    """D4: HTTP 500 {"code": []} used to raise TypeError (unhashable list) -> 500.
+    A code that is not a string is an engine error like any other broken answer."""
+    seen = []
+    for mode, bad in (("codelist", []), ("codedict", {})):
+        FakeOsrm.modes = {key(st(2)["location"]): mode}  # one station
+        resp = stub_svc.request("POST", DETOURS, token=tokens["planner"],
+                                body={"origin": O, "destination": D, "stations": [st(1), st(2)]})
+        assert resp.status == 200, (mode, resp.text)
+        assert_contract(contract, DETOURS, "POST", resp)
+        assert [r["status"] for r in resp.json["results"]] == ["ok", "error"], mode
+        FakeOsrm.modes = {key(O): mode}  # base route
+        for path, body in ((ROUTES, {"origin": O, "destination": D}),
+                           (DETOURS, {"origin": O, "destination": D, "stations": [st(1)]})):
+            resp = stub_svc.request("POST", path, token=tokens["planner"], body=body)
+            assert resp.status == 502 and resp.code == "osrm_error", (mode, path, resp.text)
+            assert_contract(contract, path, "POST", resp)
+        FakeOsrm.modes = {}
+        FakeOsrm.nearest = (500, bad)  # readiness probe
+        ready = stub_svc.request("GET", "/ready")
+        assert ready.status == 503 and ready.json["checks"] == {"osrm": "down"}, (mode, ready.text)
+        FakeOsrm.nearest = (200, "Ok")  # recovered
+        ready = stub_svc.request("GET", "/ready")
+        assert ready.status == 200 and ready.json["checks"] == {"osrm": "up"}, (mode, ready.text)
+        seen.append(f"code={bad!r}: станция error, база 502, /ready 503 → 200")
+    assert "unhashable" not in stub_svc.log_path.read_text()
+    record("osrm-stub", "D4: HTTP 500 {\"code\": []} и {\"code\": {}}",
+           "станция error (200), база 502 osrm_error, /ready 503 → 200", "; ".join(seen))

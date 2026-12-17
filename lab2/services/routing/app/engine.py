@@ -87,6 +87,14 @@ def _metric(value) -> float:
     return value
 
 
+def _engine_code(body) -> str | None:
+    """OSRM's `code` only if it is a string. Anything else ({"code": []}, {"code": {}},
+    a list body) is "no usable code": an engine error, never a set lookup that raises
+    TypeError (unhashable) and turns into 500 or a crashed /ready."""
+    code = body.get("code") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
 def _two_points(coords: list[list[float]]) -> list[list[float]]:
     # GeoJSON LineString needs two positions; a zero-length route has one.
     return coords if len(coords) >= 2 else (coords * 2 if coords else coords)
@@ -194,7 +202,7 @@ class OsrmEngine:
             body = resp.json()
         except ValueError as exc:
             raise EngineError(f"http_{resp.status_code}_not_json") from exc
-        code = body.get("code") if isinstance(body, dict) else None
+        code = _engine_code(body)
         if code in self.NO_ROUTE_CODES:
             raise NoRoute("off_graph" if code == "NoSegment" else "no_path")
         if resp.status_code != 200 or code != "Ok":
@@ -240,7 +248,7 @@ class OsrmEngine:
             body = resp.json()
         except (httpx.HTTPError, ValueError):
             return False
-        code = body.get("code") if isinstance(body, dict) else None
+        code = _engine_code(body)
         # Only the two healthy answers count: 200 Ok, or 400 NoSegment (graph loaded, the
         # probe point is just far from roads). HTTP 500 {"code": "InternalError"} is down.
         return (resp.status_code, code) in self.PING_OK
