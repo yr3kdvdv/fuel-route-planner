@@ -65,7 +65,10 @@ def test_d2_driving_on_while_waiting_keeps_burning_fuel(stand):
     assert t["display"]["fuel_estimate"].endswith("(оценка)")
     assert abs(t["last_position"]["along_m"] - 1500) < 15  # reprojected onto the new route
     _, _, base, base_along, source = trip_row(stand, tid)
-    assert (base, source) == (snap_fuel, "estimated") and abs(base_along) < 15
+    # the base moved to the new route as it is now (review 5865e25): the litres at the last
+    # point, placed there; minus the metres since it, it is exactly what GET shows
+    assert source == "estimated" and abs(base_along - t["last_position"]["along_m"]) < 1e-6
+    assert abs(base - (t["last_position"]["along_m"] - base_along) * CONS - t["fuel_estimate_l"]) < 1e-6
 
 
 def test_d3_off_route_needs_a_new_plan_from_the_current_position(stand):

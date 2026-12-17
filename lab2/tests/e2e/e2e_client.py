@@ -473,14 +473,17 @@ def manual_apply():
     tok, tid = login(), s["manual_trip"]
     body = wait_trip(tok, tid, lambda b: b["status"] != "replanning", timeout=40)
     time.sleep(2)
-    row = sql("E2E_TRIP_DB", "SELECT status, route_version, fuel_base_l, fuel_source FROM trips WHERE trip_id = %s", (tid,))[0]
+    row = sql("E2E_TRIP_DB", "SELECT status, route_version, fuel_base_l, fuel_base_along_m, fuel_manual_at IS NOT NULL"
+                             " FROM trips WHERE trip_id = %s", (tid,))[0]
+    # the base is the estimate at the last point placed there (review 5865e25): base − metres since = GET
+    base_ok = abs(row[2] - (body["last_position"]["along_m"] - row[3]) * 7 / 100_000 - body["fuel_estimate_l"]) < 1e-6
     inbox = sql("E2E_TRIP_DB", "SELECT route_version, outcome FROM inbox WHERE trip_id = %s ORDER BY received_at", (tid,))
     pr = sql("E2E_PLANNER_DB", "SELECT route_version, status, attempt FROM plan_requests WHERE trip_id = %s ORDER BY 1", (tid,))
     check("planner ответил на v2 (13 л) и v3 (6 л)", "v2 устарела; v3 применена, остаток не откатился к 13 л",
           f"GET {body['status']} v{body['route_version']} {body['fuel_estimate_l']} л «{body['display']['fuel_estimate']}», "
           f"кандидаты {[c['station_id'] for c in body['candidates']]}; trips {row}; inbox {inbox}; plan_requests {pr}",
           body["route_version"] == 3 and abs(body["fuel_estimate_l"] - s["manual_want"]) < 0.002
-          and row[2:] == (6.0, "manual") and (2, "stale_plan_ready") in inbox and (3, "applied") in inbox)
+          and base_ok and row[4] and (2, "stale_plan_ready") in inbox and (3, "applied") in inbox)
     reach_m = (6 - 5) * 100_000 / 7
     far = [c["station_id"] for c in body["candidates"] if c["distance_to_station_m"] > reach_m]
     check("рекомендации для 6 л", f"нет станций дальше запаса {reach_m:.0f} м", f"{body['status']}, дальше запаса: {far}",
@@ -534,6 +537,59 @@ def manual_order_a():
           f"{valid[1]['fuel_estimate_l']} л; БД {after_db}",
           valid[0] == 200 and valid[1]["position_result"] == "accepted" and valid[1]["fuel_estimate_l"] == 6
           and after_db == (before[1], before[2]))
+
+
+RACE = [(1, 50_000, 8 * 60 + 35, 8, 20), (3, 51_000, 8 * 60 + 37, 85, 6),
+        (2, 50_500, 8 * 60 + 36, 8, 19), (4, 52_500, 8 * 60 + 39, 8, None)]
+RACE_SPLIT = {"A": 2, "B": 3, "C": 4}  # points sent before the planner comes back
+
+
+def race_point(tok, tid, g):
+    seq, off, minute, acc, manual = g
+    return post_point(tok, tid, gps(seq, off, minute, acc=acc, **({"fuel_l_manual": manual} if manual is not None else {})))
+
+
+def race_create():
+    """Review 5865e25 (rest of D11): three equal trips, only the moment of PlanReady v2 differs."""
+    s, tok = load(), login()
+    ids = {}
+    for name in RACE_SPLIT:
+        st, t = call("POST", f"{TRIP}/v1/trips", {"plan_id": s["plan_id"], "selected_station_id": "st-node-170"}, tok)
+        ids[name] = t["trip_id"]
+    check("три одинаковые поездки A, B, C", "201 ×3", f"{len(ids)}", len(ids) == 3)
+    save(race=ids)
+
+
+def race_before():
+    s, tok = load(), login()
+    before = {}
+    for name, n in RACE_SPLIT.items():
+        for g in RACE[:n]:
+            race_point(tok, s["race"][name], g)
+        _, t = get_trip(tok, s["race"][name])
+        before[name] = (t["status"], t["route_version"], t["fuel_estimate_l"])
+    check("planner стоит: A после seq3, B после seq2, C после seq4", "все replanning v2",
+          f"{before}", all(v[:2] == ("replanning", 2) for v in before.values()))
+    save(race_before=before)
+
+
+def race_after():
+    s, tok = load(), login()
+    cons, out = 7 / 100_000, {}
+    for name, n in RACE_SPLIT.items():
+        tid = s["race"][name]
+        applied = wait_trip(tok, tid, lambda b: b["status"] != "replanning")
+        jump = abs(applied["fuel_estimate_l"] - s["race_before"][name][2])
+        for g in RACE[n:]:
+            race_point(tok, tid, g)
+        _, final = get_trip(tok, tid)
+        base, base_along = sql("E2E_TRIP_DB", "SELECT fuel_base_l, fuel_base_along_m FROM trips WHERE trip_id = %s", (tid,))[0]
+        apps = sql("E2E_TRIP_DB", "SELECT route_version FROM plan_applications WHERE trip_id = %s", (tid,))
+        lp = final["last_position"]["along_m"]
+        out[name] = (final["fuel_estimate_l"], round(jump, 6), [a[0] for a in apps], round(base_along, 3),
+                     abs(base - (lp - base_along) * cons - final["fuel_estimate_l"]) < 1e-6)
+    check("момент PlanReady не меняет остаток", "везде 5.86 л (6 − 2 км × 0.07), скачок при применении 0, одно применение v2",
+          f"{out}", all(abs(v[0] - 5.86) < 0.002 and v[1] < 0.001 and v[2] == [2] and v[4] for v in out.values()))
 
 
 def off_route():
@@ -608,6 +664,6 @@ def summary():
 
 
 STEPS = {f.__name__: f for f in (setup, persist, miss_v2, duplicate_v2, miss_v3, after_crash, converge, late,
-                                 dlq, fail_v4, retry_v5, manual_create, manual_wait, manual_apply, manual_order_a, off_route, summary)}
+                                 dlq, fail_v4, retry_v5, manual_create, manual_wait, manual_apply, manual_order_a, race_create, race_before, race_after, off_route, summary)}
 STEPS[os.environ["E2E_STEP"]]()
 sys.exit(1 if FAILED else 0)

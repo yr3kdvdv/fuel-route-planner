@@ -949,21 +949,22 @@ def apply_plan_ready(conn, ev: events.PlanReadyIn) -> str:
             p = line.project(lp["lat"], lp["lon"])
             lp = {**lp, "along_m": p.along_m, "cross_track_m": p.cross_track_m}
         along = lp["along_m"] if lp else 0.0
-        # The base is result.fuel_l (the snapshot litres) AT THE SNAPSHOT POSITION, projected on
-        # the new route — not at the current point: what was driven since the snapshot is still
-        # burnt (review D2). fuel_source is the snapshot's (manual stays manual until driven on).
-        snap = conn.execute("SELECT body->'position', body->'fuel'->>'source' FROM outbox WHERE event_id = %s",
-                            (row["pending_event_id"],)).fetchone()
-        base_along, source = 0.0, "estimated"
-        if snap is not None and snap[0]:
-            base_along = line.project(float(snap[0]["lat"]), float(snap[0]["lon"])).along_m
-            source = snap[1] if snap[1] in ("estimated", "manual") else "estimated"
+        # The fuel base moves to the new route as it is NOW (reviews D2, D11): the trip's own
+        # estimate at its last accepted point — every manual value, every metre driven since the
+        # snapshot and every move of the base by a late valid point are already in it — placed
+        # at that point's projection on the new route. At the moment of the snapshot this equals
+        # result.fuel_l (rest.md); rebuilding it from the snapshot would burn again what the
+        # D11 rule had moved, so the moment the answer arrives no longer changes the litres.
+        est = _fuel(row)
+        moved = abs(_along(row) - float(row["fuel_base_along_m"])) >= 1
+        source = "estimated" if moved else row["fuel_source"]
+        base_along = along
         status, watch = status_for_plan(r.plan_status, None, stations, along)
         changes.update(
             status=status, plan_id=ev.plan_id, plan_status=r.plan_status, watch_station_id=watch,
             route={"coordinates": coords, "distance_m": r.route.distance_m}, stations=stations,
             candidates=[_candidate_view(c.model_dump(), c.offset_along_route_m) for c in r.candidates],
-            fuel_base_l=max(0.0, r.fuel_l), fuel_base_along_m=base_along, fuel_source=source,
+            fuel_base_l=est, fuel_base_along_m=base_along, fuel_source=source,
             last_position=lp,
             miss_counter=0, off_counter=0, visited_station_id=None, selected_station_id=None,
             behind_station_ids=[], last_error=None,

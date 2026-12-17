@@ -196,6 +196,13 @@ client manual_wait
 wait_ready planner 8005
 client manual_apply
 client manual_order_a
+echo "== review 5865e25: the moment PlanReady arrives (A, B, C) must not change the fuel"
+client race_create
+"$DOCKER" stop "$run-planner" >/dev/null
+client race_before
+"$DOCKER" start "$run-planner" >/dev/null
+wait_ready planner 8005
+client race_after
 client off_route
 
 echo "== one request across trip → broker → planner → broker → trip (JSON log lines, request_id of P3)"
