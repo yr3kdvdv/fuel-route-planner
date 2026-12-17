@@ -1,0 +1,245 @@
+{
+ "meta": {
+  "description": "Станции для catalog (POST /internal/v1/stations/batch). Учебные, не OSM. Сгенерированы make_fixtures.py.",
+  "notes": {
+   "st-node-100": "только дизель: fuel_type_mismatch для бензина",
+   "st-node-120": "150 м от трассы, но заезд 2.25 км через развязку: объезд 780 с = 13 мин",
+   "st-node-150": "прибытие 09:54:55.5 местного, открывается в 10:00: closed_at_arrival",
+   "st-node-170": "объезд 240 с, ближе двух st-200*: первая при равном объезде",
+   "st-node-200a": "близнец st-200b: тот же объезд и то же расстояние, порядок по id",
+   "st-node-200b": "близнец st-200a, по другую сторону развязки",
+   "st-node-210": "зона Europe/Budapest (UTC+1, условно): прибытие 10:39 по Бухаресту = 09:39 местного, закрыта",
+   "st-node-230": "часы с PH не разбираются: hours_unknown",
+   "st-node-240": "часов нет в источнике: hours_unknown",
+   "st-node-260": "объезд 420 с",
+   "st-node-2857": "25 л: при прибытии 5.001 л ≥ 5 — допускается",
+   "st-node-2858": "25 л: при прибытии 4.994 л < 5, на экране ≈5.0 л и ≈286 км — исключается",
+   "st-node-330": "25 л: остаток 1.9 л — ниже резерва",
+   "st-node-isl": "в коридоре (500 м от трассы), но дорога без связи с графом: routing no_route"
+  }
+ },
+ "destination": {
+  "lat": 43.765,
+  "lon": 25.898624
+ },
+ "upserts": [
+  {
+   "osm_type": "node",
+   "osm_id": 100,
+   "name": "Учебная АЗС 100",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 46.31216,
+    "lon": 27.161437
+   },
+   "fuel_types": [
+    "diesel"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 120,
+   "name": "Учебная АЗС 120",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 46.161746,
+    "lon": 27.080336
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 150,
+   "name": "Учебная АЗС 150",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.887931,
+    "lon": 26.946312
+   },
+   "fuel_types": [
+    "petrol"
+   ],
+   "opening_hours": "Mo-Su 10:00-20:00",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 170,
+   "name": "Учебная АЗС 170",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.719603,
+    "lon": 26.855369
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 2001,
+   "name": "Учебная АЗС 200a",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.465389,
+    "lon": 26.726251
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel",
+    "lpg"
+   ],
+   "opening_hours": "Mo-Su 06:00-22:00",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 2002,
+   "name": "Учебная АЗС 200b",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.466158,
+    "lon": 26.723239
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel"
+   ],
+   "opening_hours": "Mo-Su 06:00-22:00",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 210,
+   "name": "Учебная АЗС 210",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.379984,
+    "lon": 26.685957
+   },
+   "fuel_types": [
+    "petrol"
+   ],
+   "opening_hours": "Mo-Su 10:00-20:00",
+   "timezone": "Europe/Budapest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 230,
+   "name": "Учебная АЗС 230",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.210388,
+    "lon": 26.600813
+   },
+   "fuel_types": [
+    "petrol"
+   ],
+   "opening_hours": "Mo-Fr 08:00-18:00; PH off",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 240,
+   "name": "Учебная АЗС 240",
+   "brand": null,
+   "location": {
+    "lat": 45.12557,
+    "lon": 26.562146
+   },
+   "fuel_types": [
+    "petrol"
+   ],
+   "opening_hours": null,
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 260,
+   "name": "Учебная АЗС 260",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 44.955339,
+    "lon": 26.476135
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel"
+   ],
+   "opening_hours": "Mo-Su 06:00-22:00",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 2857,
+   "name": "Учебная АЗС 2857",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 44.737156,
+    "lon": 26.368591
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 2858,
+   "name": "Учебная АЗС 2858",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 44.736306,
+    "lon": 26.368176
+   },
+   "fuel_types": [
+    "petrol",
+    "diesel"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 330,
+   "name": "Учебная АЗС 330",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 44.360262,
+    "lon": 26.187308
+   },
+   "fuel_types": [
+    "petrol"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  },
+  {
+   "osm_type": "node",
+   "osm_id": 999,
+   "name": "Учебная АЗС isl",
+   "brand": "DemoFuel",
+   "location": {
+    "lat": 45.633028,
+    "lon": 26.81572
+   },
+   "fuel_types": [
+    "petrol"
+   ],
+   "opening_hours": "24/7",
+   "timezone": "Europe/Bucharest"
+  }
+ ]
+}
