@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+import math
+from decimal import Decimal
 from fractions import Fraction
 from zoneinfo import ZoneInfo
 
@@ -61,9 +62,22 @@ def num(value: Fraction) -> int | float:
     return int(value) if value.denominator == 1 else float(value)
 
 
-def half_up(value: Fraction, places: int) -> Decimal:
-    d = Decimal(value.numerator) / Decimal(value.denominator)
-    return d.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+def _decimal_text(units: int, places: int) -> str:
+    """units × 10^-places as text, from integers only (no Decimal context, no 28-digit cap)."""
+    sign, digits = ("-" if units < 0 else ""), str(abs(units))
+    if places == 0:
+        return sign + digits
+    digits = digits.rjust(places + 1, "0")
+    return f"{sign}{digits[:-places]}.{digits[-places:]}"
+
+
+def half_up(value: Fraction, places: int) -> str:
+    """Round half away from zero to `places` decimals. Exact for any size: a consumption of
+    1e-30 l/100 km gives a range of 2e35 km, which a 28-digit Decimal quantize refused with
+    InvalidOperation → 500 (Codex review of 312faa7, D2)."""
+    scaled = Fraction(value) * 10 ** places
+    units = math.floor(abs(scaled) + Fraction(1, 2))
+    return _decimal_text(-units if scaled < 0 else units, places)
 
 
 def km_text(metres: Fraction) -> str:
@@ -79,9 +93,19 @@ def minutes_text(seconds: Fraction) -> str:
 
 
 def plain(value: Fraction) -> str:
-    """5 → "5", 4.994 → "4.994": exact decimal text for sentences about boundaries."""
-    d = Decimal(value.numerator) / Decimal(value.denominator)
-    text = format(d.normalize(), "f") if d == d.to_integral() else format(d, "f")
+    """5 → "5", 4.994 → "4.994", 4.9999999999999998 → itself: exact decimal text when the
+    value has a finite decimal form (litres and metres from JSON always do), else 6 decimals."""
+    value = Fraction(value)
+    den, places = value.denominator, 0
+    for p in (2, 5):
+        k = 0
+        while den % p == 0:
+            den //= p
+            k += 1
+        places = max(places, k)
+    if den != 1:
+        places = 6
+    text = half_up(value, places)
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
@@ -116,6 +140,16 @@ class Inputs:
     detours: dict[str, dict]                 # station_id -> routing result, numbers exact
     unchecked: dict[str, str] = field(default_factory=dict)  # station_id -> timeout|error
     behind_ids: frozenset[str] = frozenset()
+    verdicts: Verdicts | None = None
+
+
+@dataclass
+class Verdicts:
+    """Decisions taken by vehicle itself (planning by vehicle_id): its arithmetic runs on the
+    exact stored profile, the planner only sees doubles. Litres are vehicle's numbers."""
+    destination: tuple[Fraction, bool]                 # fuel at the finish, reachable
+    stations: dict[str, tuple[Fraction, bool]]         # station_id -> fuel at arrival, reachable
+    after_refuel: dict[str, bool]                      # station_id -> full tank reaches the finish
 
 
 class NoCandidatesButUnchecked(Exception):
@@ -181,9 +215,10 @@ def evaluate(inp: Inputs) -> dict:
         arrival = inp.departure + timedelta(seconds=float(to_s))
         arrival_local = _local(arrival, st["timezone"])
         h = hours.at_arrival(st["opening_hours"], arrival, st["timezone"])
-        fuel_at = v.at(to_m)
+        ver = inp.verdicts
+        fuel_at, reaches = ver.stations[sid] if ver else (v.at(to_m), v.reaches(to_m))
         reasons = []
-        if not v.reaches(to_m):
+        if not reaches:
             reasons.append("below_reserve_at_arrival")
         if detour_s > limit_s:
             reasons.append("detour_exceeds_limit")
@@ -204,6 +239,10 @@ def evaluate(inp: Inputs) -> dict:
             if "below_reserve_at_arrival" in reasons:
                 if fuel_at < 0:
                     why.append(f"топлива не хватит даже доехать (расчётный остаток {plain(fuel_at)} л)")
+                elif fuel_at >= v.reserve_l:
+                    # vehicle's exact verdict for a profile; its double rounds 4.9999999999999998 to 5
+                    why.append(f"остаток при прибытии меньше резерва {plain(v.reserve_l)} л на величину "
+                               f"ниже точности числа (≈{plain(fuel_at)} л) — решение профиля vehicle")
                 else:
                     why.append(f"при прибытии останется {plain(fuel_at)} л, это меньше резерва "
                                f"{plain(v.reserve_l)} л; на экране запас ≈{half_up(v.range_m / 1000, 0)} км, "
@@ -224,7 +263,8 @@ def evaluate(inp: Inputs) -> dict:
                                    "fuel_at_arrival": f"≈{litres_text(fuel_at)} (ниже резерва)"}
             excluded.append(item)
             continue
-        after_ok = ((v.tank_l - v.reserve_l) * M_PER_100KM >= (via_m - to_m) * v.consumption)
+        after_ok = (ver.after_refuel[sid] if ver else
+                    (v.tank_l - v.reserve_l) * M_PER_100KM >= (via_m - to_m) * v.consumption)
         warnings = []
         if h.status == "unknown":
             warnings.append("hours_unknown")
@@ -261,8 +301,8 @@ def evaluate(inp: Inputs) -> dict:
     if unchecked and not candidates:
         raise NoCandidatesButUnchecked("timeout" in inp.unchecked.values(), unchecked)
 
-    fuel_dest = v.at(inp.route_distance_m)
-    no_stop = v.reaches(inp.route_distance_m)
+    fuel_dest, no_stop = (inp.verdicts.destination if inp.verdicts else
+                          (v.at(inp.route_distance_m), v.reaches(inp.route_distance_m)))
     reason = None
     if no_stop:
         status = "reachable_without_stop"

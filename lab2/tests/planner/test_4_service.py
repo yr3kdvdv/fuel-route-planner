@@ -54,13 +54,29 @@ def test_wrong_input(stand, tokens, contract):
         ("время без смещения", plan_body(departure_at="2026-12-15T08:00:00"), None, 422, "validation_failed"),
         ("30 февраля", plan_body(departure_at="2026-02-30T08:00:00+02:00"), None, 422, "validation_failed"),
         ("vehicle_id не UUID", plan_body(vehicle=None, vehicle_id="ABC"), None, 400, "bad_request"),
+        # Codex review of 312faa7, D3: RFC 3339 offsets are 00–23 hours, 00–59 minutes
+        ("смещение +02:60", plan_body(departure_at="2026-12-15T08:00:00+02:60"), None, 422, "validation_failed"),
+        ("смещение -00:99", plan_body(departure_at="2026-12-15T08:00:00-00:99"), None, 422, "validation_failed"),
+        ("смещение +24:00", plan_body(departure_at="2026-12-15T08:00:00+24:00"), None, 422, "validation_failed"),
+        # D4: the arrival must stay inside the calendar (both ends)
+        ("9999-12-31T23:59Z", plan_body(departure_at="9999-12-31T23:59:00Z"), None, 422, "validation_failed"),
+        ("0001-01-01T00:00+05:00", plan_body(departure_at="0001-01-01T00:00:00+05:00"), None, 422,
+         "validation_failed"),
     ]
+    # D5: vehicle's number range for every number of the body (0 or 1e-30 ≤ |x| < 1e31,
+    # ≤ 34 significant digits), refused here with 400 before any dependency
+    for name, literal, field in (("1e-31 л", "1e-31", "fuel_l"), ("резерв 1e31", "1e31", "reserve_l"),
+                                 ("35 цифр", "1.0000000000000000000000000000000001", "reserve_l"),
+                                 ("целое 10^31", "1" + "0" * 31, "reserve_l")):
+        body = plan_body(fuel={"fuel_l": "X"} if field == "fuel_l" else {"fuel_l": 25},
+                         **({"reserve_l": "X"} if field == "reserve_l" else {}))
+        cases.append((name, None, json.dumps(body).replace('"X"', literal).encode(), 400, "bad_request"))
     for name, body, raw, status, code in cases:
         r = stand.planner.request("POST", "/v1/plans", token=tokens["a"], body=body, raw=raw)
         assert (r.status, r.code) == (status, code), f"{name}: {r.status} {r.text[:200]}"
         assert_contract(contract, "/v1/plans", "POST", r)
     assert not stand.proxy["routing"].paths  # wrong input never reaches a dependency
-    fact("неверный ввод (14 случаев)", "400 синтаксис, 422 смысл, зависимости не вызваны",
+    fact(f"неверный ввод ({len(cases)} случаев)", "400 синтаксис, 422 смысл, зависимости не вызваны",
          "все коды совпали, routing не вызывался")
 
 

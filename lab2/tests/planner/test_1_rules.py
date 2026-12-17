@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal
 from fractions import Fraction as F
 from pathlib import Path
 
@@ -227,3 +228,17 @@ def test_negative_detour_is_shown_with_a_minus():
     s = station("st-neg", to_m=150_000, to_s=6_800, detour_s=-50)
     (c,) = plan([s], fuel_l=25)["candidates"]
     assert c["detour_s"] == -50 and c["display"]["detour"] == "−1 мин"
+
+
+def test_display_of_huge_and_exact_values():
+    # D2: 1e-30 l/100 km → range (25 − 5) / 1e-30 × 100 000 m = 2e36 m, shown without a crash
+    v = planning.Vehicle("petrol", F(50), planning.exact(Decimal("1E-30")), F(25), F(5))
+    assert planning.half_up(v.range_m / 1000, 0) == "2" + "0" * 33
+    assert planning.half_up(F("4.9999999999999998"), 1) == "5.0"
+    assert planning.half_up(F(-14006, 1000), 1) == "-14.0" and planning.half_up(F(5, 100), 1) == "0.1"
+    assert planning.plain(F("4.9999999999999998")) == "4.9999999999999998"
+    assert planning.plain(F(5)) == "5" and planning.plain(F(2, 7)) == "0.285714"
+    p = planning.evaluate(planning.Inputs(
+        vehicle=v, route_distance_m=F(400_000), route_duration_s=F(18_000), departure=DEPART,
+        max_detour_min=F(10), plan_timezone="Europe/Bucharest", stations=[], detours={}))
+    assert p["status"] == "reachable_without_stop" and p["display"]["range"].startswith("≈2000")

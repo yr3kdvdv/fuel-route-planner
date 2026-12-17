@@ -23,6 +23,7 @@ Hand-computed expectations (make_fixtures.py: main road 0.045 s/m, spurs):
 """
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -262,3 +263,26 @@ def test_request_id_travels_through_all_dependencies(stand, tokens, contract):
     assert created and "status=stop_required" in created[0]["message"]
     fact("сквозной X-Request-ID", "один id в planner, vehicle, routing, catalog",
          f"{rid[:8]}… во всех 4 журналах")
+
+
+def test_profile_precision_is_decided_by_vehicle(stand, tokens, contract):
+    # Codex review of 312faa7, D1 for vehicle_id: the profile stores 7.0000000000000001
+    # exactly (numeric), but vehicle's JSON gives the double 7.0. 19 l, reserve 5:
+    # at 200 000 m the exact rest is 19 − 14.0000000000000002 = 4.9999999999999998 < 5.
+    raw = json.dumps({"fuel_type": "petrol", "tank_l": 50, "consumption_l_per_100km": "C",
+                      "label": "exact"}).replace('"C"', "7.0000000000000001").encode()
+    r = stand.vehicle.request("POST", "/v1/vehicles", token=tokens["a"], raw=raw)
+    assert r.status == 201, r.text
+    assert r.json["consumption_l_per_100km"] == 7.0  # the double the planner would see
+    body = plan_body(vehicle=None, vehicle_id=r.json["vehicle_id"], fuel={"fuel_l": 19})
+    stand.proxy["vehicle"].reset()
+    p = post(stand, tokens, contract, body).json
+    ex = by_id(p["excluded"])
+    for sid in ("st-node-2001", "st-node-2002"):
+        assert ex[sid]["reasons"] == ["below_reserve_at_arrival"], sid
+        assert "ниже точности числа" in ex[sid]["explanation"]
+    assert ids(p["candidates"]) == ["st-node-170"]
+    # one call before routing, then two in parallel with the routed distances
+    assert [h.get("x-on-behalf-of") for h in stand.proxy["vehicle"].headers] == [USER_A] * 3
+    fact("профиль с расходом 7.0000000000000001, 19 л", "2001/2002 исключены (4.9999999999999998 < 5)",
+         f"исключены {ex['st-node-2001']['reasons']}, кандидаты {ids(p['candidates'])}")
