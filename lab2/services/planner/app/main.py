@@ -622,7 +622,8 @@ async def _detour_batch(body: PlanIn, batch: list[dict], rid: str):
 async def _detours(body: PlanIn, stations: list[dict], fuel_type: str, rid: str):
     routable = [s for s in stations if fuel_type in s["fuel_types"]]
     cap = BATCH_SIZE * MAX_BATCHES
-    unchecked = {s["station_id"]: "error" for s in routable[cap:]}  # beyond one wave: honest gap
+    # beyond one wave: an honest gap, caused by the planner's own limit, not by routing (D9)
+    unchecked = {s["station_id"]: "capacity" for s in routable[cap:]}
     if unchecked:
         log.warning("detour_capacity_exceeded", extra={"count": len(unchecked)})
     routable = routable[:cap]
@@ -692,21 +693,18 @@ async def create_plan(body: PlanIn, request: Request, who: Principal = Depends(u
             vehicle=vehicle, route_distance_m=exact(route["distance_m"]),
             route_duration_s=exact(route["duration_s"]), departure=departure,
             max_detour_min=exact(body.max_detour_min), plan_timezone=PLAN_TZ,
-            stations=stations, detours=detours, unchecked=unchecked))
+            stations=stations, detours=detours, unchecked=unchecked,
+            capacity=BATCH_SIZE * MAX_BATCHES))
     except OverflowError:
         # an engine duration so large that the arrival is past the calendar: input-like error
         raise ProblemError(422, "validation_failed", "Время прибытия выходит за пределы календаря.",
                            errors=[{"field": "departure_at", "code": "datetime_range"}])
     except planning.NoCandidatesButUnchecked as exc:
-        if exc.timeout:
-            raise _fail(504, "partial_dependency_timeout",
-                        f"Подходящих АЗС не найдено, но {len(exc.unchecked)} станций не проверены: "
-                        "сервис маршрутов не ответил вовремя. Это не «АЗС нет», повторите запрос.",
-                        reason=f"unchecked={len(exc.unchecked)}")
-        raise _fail(502, "partial_dependency_failure",
-                    f"Подходящих АЗС не найдено, но {len(exc.unchecked)} станций не проверены из-за "
-                    "ошибки сервиса маршрутов. Это не «АЗС нет», повторите запрос.",
-                    reason=f"unchecked={len(exc.unchecked)}")
+        detail = (f"Подходящих АЗС не найдено, но {len(exc.unchecked)} станций не проверены: "
+                  f"{exc.causes}. Это не «АЗС нет»." + (" Повторите запрос позже." if exc.retry_helps else ""))
+        if exc.timeout:  # a timeout among the causes keeps 504
+            raise _fail(504, "partial_dependency_timeout", detail, reason=f"unchecked={len(exc.unchecked)}")
+        raise _fail(502, "partial_dependency_failure", detail, reason=f"unchecked={len(exc.unchecked)}")
 
     plan_id = str(uuid.uuid4())
     created = datetime.now(ZoneInfo(PLAN_TZ)).isoformat(timespec="seconds")

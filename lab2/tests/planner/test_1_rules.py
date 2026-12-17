@@ -242,3 +242,19 @@ def test_display_of_huge_and_exact_values():
         vehicle=v, route_distance_m=F(400_000), route_duration_s=F(18_000), departure=DEPART,
         max_detour_min=F(10), plan_timezone="Europe/Bucharest", stations=[], detours={}))
     assert p["status"] == "reachable_without_stop" and p["display"]["range"].startswith("≈2000")
+
+
+def test_unchecked_causes_are_named_truthfully():
+    # D9: the planner's own limit is not routing's fault; a timeout keeps its priority (504)
+    ok = station("st-170", to_m=170_000, to_s=7_765.5, detour_s=240)
+    far = station("st-330", to_m=330_000, to_s=15_000, detour_s=300)
+    p = plan([ok, far], fuel_l=25, unchecked={"st-330": "capacity"})
+    assert "лимит расчёта planner" in p["display"]["summary"] and "маршрутов" not in p["display"]["summary"]
+    with pytest.raises(planning.NoCandidatesButUnchecked) as err:
+        plan([far], fuel_l=25, unchecked={"st-330": "capacity"})
+    assert err.value.timeout is False and err.value.retry_helps is False
+    assert "повтор не поможет" in err.value.causes
+    with pytest.raises(planning.NoCandidatesButUnchecked) as err:
+        plan([ok, far], fuel_l=25, unchecked={"st-170": "timeout", "st-330": "capacity"})
+    assert err.value.timeout is True and err.value.retry_helps is True
+    assert err.value.causes.startswith("сервис маршрутов не ответил вовремя: 1; превышен лимит")

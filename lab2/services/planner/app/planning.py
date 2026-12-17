@@ -138,17 +138,32 @@ class Inputs:
     plan_timezone: str
     stations: list[dict]                     # corridor stations (catalog), numbers exact
     detours: dict[str, dict]                 # station_id -> routing result, numbers exact
-    unchecked: dict[str, str] = field(default_factory=dict)  # station_id -> timeout|error
+    unchecked: dict[str, str] = field(default_factory=dict)  # station_id -> timeout|error|capacity
+    capacity: int = 100                      # stations one wave of detours can check
     behind_ids: frozenset[str] = frozenset()
+
+
+def unchecked_causes(unchecked: dict[str, str], capacity: int) -> str:
+    """Why stations were not checked, each cause named truthfully (Codex review of 12f9a4e,
+    D9): a station left out by the planner's own limit is not routing's failure, and asking
+    again will not help."""
+    counts = {c: list(unchecked.values()).count(c) for c in ("timeout", "error", "capacity")}
+    text = {"timeout": "сервис маршрутов не ответил вовремя: {n}",
+            "error": "сервис маршрутов ответил ошибкой: {n}",
+            "capacity": "превышен лимит расчёта planner — не больше {cap} АЗС с нужным топливом "
+                        "за один запрос: {n}; повтор не поможет, уменьшите коридор или разбейте маршрут"}
+    return "; ".join(text[c].format(n=n, cap=capacity) for c, n in counts.items() if n)
 
 
 class NoCandidatesButUnchecked(Exception):
     """Nothing suitable and some stations were not checked: not "no stations" (rest.md).
-    `timeout` is True when at least one cause was a timeout (504), else 502."""
+    `timeout` is True when at least one cause was a timeout (504 has priority), else 502 —
+    the contract's only codes for this case, also when the cause is the planner's limit;
+    `causes` tells the driver the real reason."""
 
-    def __init__(self, timeout: bool, unchecked: list[str]):
+    def __init__(self, timeout: bool, unchecked: list[str], causes: str, retry_helps: bool):
         super().__init__("partial")
-        self.timeout, self.unchecked = timeout, unchecked
+        self.timeout, self.unchecked, self.causes, self.retry_helps = timeout, unchecked, causes, retry_helps
 
 
 def _base(st: dict) -> dict:
@@ -286,8 +301,10 @@ def evaluate(inp: Inputs) -> dict:
     excluded.sort(key=lambda e: (e["offset_along_route_m"], e["station_id"]))
 
     unchecked = sorted(inp.unchecked)
+    causes = unchecked_causes(inp.unchecked, inp.capacity)
     if unchecked and not candidates:
-        raise NoCandidatesButUnchecked("timeout" in inp.unchecked.values(), unchecked)
+        raise NoCandidatesButUnchecked("timeout" in inp.unchecked.values(), unchecked, causes,
+                                       retry_helps=any(c != "capacity" for c in inp.unchecked.values()))
 
     fuel_dest = v.at(inp.route_distance_m)
     no_stop = v.reaches(inp.route_distance_m)
@@ -306,7 +323,7 @@ def evaluate(inp: Inputs) -> dict:
             fuel=fuel_name, reserve=plain(v.reserve_l), limit=plain(inp.max_detour_min))}
         summary = f"Подходящих АЗС нет: {SUMMARY_NO[code]}."
     if unchecked:
-        summary += f" Не проверено станций: {len(unchecked)} (сервис маршрутов не ответил по ним)."
+        summary += f" Не проверено станций: {len(unchecked)} ({causes})."
     return {
         "status": status, "reason": reason,
         "completeness": "partial" if unchecked else "complete",
