@@ -34,7 +34,11 @@ def _valid_request_id(value: str | None) -> bool:
 def create_app(settings: Settings, *, title: str, version: str = "1.0.0",
                database: Database | None = None, verifier: TokenVerifier | None = None,
                extra_ready_checks: dict[str, Callable[[], bool]] | None = None,
+               optional_ready_checks: dict[str, Callable[[], bool]] | None = None,
                not_found_code: str = "bad_request") -> FastAPI:
+    """optional_ready_checks are shown in /ready `checks` but do not make the service not ready
+    (contracts/README.md, section 7: the broker of planner and trip is not required, the
+    synchronous operations work without it, and `checks.broker = "down"` stays visible)."""
     log = setup_logging(settings.service_name, settings.log_level)
     if database is None and settings.database_url:
         database = Database(settings.database_url, settings.db_pool_max, settings.db_timeout_s,
@@ -161,6 +165,8 @@ def create_app(settings: Settings, *, title: str, version: str = "1.0.0",
         for name, probe in (extra_ready_checks or {}).items():
             checks[name] = "up" if probe() else "down"
         ok = all(v == "up" for v in checks.values())
+        for name, probe in (optional_ready_checks or {}).items():
+            checks[name] = "up" if probe() else "down"
         return JSONResponse({"status": "ready" if ok else "not_ready",
                              "service": settings.service_name, "checks": checks},
                             status_code=200 if ok else 503)

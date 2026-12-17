@@ -1,6 +1,6 @@
 # ADR 0002 · Пересчёт: обычный расчёт по REST, пропуск остановки — через очередь
 
-Статус: предложено (B0, Issue #1). Реализация — B5, B6 (#7), B7. Подробности — [architecture.md, разделы 3, 6, 7 и 8.2](../architecture.md#82-пересчёт-к-adr-0002).
+Статус: предложено (B0, Issue #1). Реализация — B5, B6 (#7), B7; результат проверки B6 — в разделе «Проверяемый отказ». Подробности — [architecture.md, разделы 3, 6, 7 и 8.2](../architecture.md#82-пересчёт-к-adr-0002).
 
 ## Контекст
 
@@ -32,8 +32,14 @@
 
 ## Проверяемый отказ
 
-Проверка в #7 по API и БД, сейчас только на бумаге:
+Проверка в #7 по API и БД:
 - **Сбой planner после COMMIT до ACK** → один план.
 - **Повтор StopMissed** → один план.
 - **PlanReady v2 приходит, когда trip ждёт v3** → 0 строк, `stale_plan_ready`, затем v3 применяется один раз.
 - **Три неудачные попытки** → `replan_failed`.
+
+**Проверено в B6** (`make e2e`, отдельные контейнеры, настоящий RabbitMQ; [tests/e2e/run.sh](../../tests/e2e/run.sh)):
+- Повтор StopMissed v2 (тот же `event_id` дважды в очереди) и падение planner после COMMIT до ACK (код выхода 70). Повторная доставка нашла конечный ключ, расчёта не было. В `plan_requests` строка v2 одна, `ready`, `attempt=1`, в `outbox` planner один PlanReady v2.
+- PlanReady v2 пришёл, когда trip ждал v3. Итог: `inbox` (2, `stale_plan_ready`) с одним `event_id`, `plan_applications` только (3, `ready`), `GET` — `awaiting_selection` v3. Поздний PlanReady v2 с новым `event_id` и повтор PlanReady v3 оставили ответ API и строки БД без изменений.
+- routing остановлен: 3 попытки (задержки 1 и 2 с в e2e), в `plan_requests` (4, `failed`, 3, `routing_error`), trip — `replan_failed`. После `POST /replan` v5 применена.
+- Доказано число **применений**: не больше одного на `route_version`. Однократность **вычисления** не обещается: v4 считалась трижды.

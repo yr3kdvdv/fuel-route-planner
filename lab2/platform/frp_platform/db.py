@@ -19,6 +19,7 @@ would block forever (Codex review of 53e3288: /ready hung > 10 s).
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import time
@@ -96,7 +97,10 @@ class Database:
                     raise _Abandoned()  # leave the block with an error → rollback
                 return result
 
-        future = self._workers.submit(work)
+        # The worker thread gets a copy of the caller's context: request_id_var (and with it
+        # the request_id of every log line and event written inside fn) follows the request
+        # into the pool (B6: a StopMissed written in db.run carried a fresh request_id).
+        future = self._workers.submit(contextvars.copy_context().run, work)
         try:
             return future.result(timeout=timeout_s or self.query_timeout_s)
         except FuturesTimeout:

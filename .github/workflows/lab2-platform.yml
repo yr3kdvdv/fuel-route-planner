@@ -24,6 +24,8 @@ jobs:
         run: make test
       - name: contracts (OpenAPI, event schemas, examples, catalog and import code vs. contract)
         run: make contracts
+      - name: e2e (B6 missed stop through RabbitMQ, planner crash before ACK, late PlanReady)
+        run: make e2e
       - name: up from a clean state
         run: make env && make up
       - name: smoke (gateway, access, isolation, DB and auth outage)

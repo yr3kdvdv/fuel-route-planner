@@ -74,13 +74,41 @@ sh lab2/tests/planner/e2e.sh   # шесть отдельных контейне�
 
 **В compose planner пока не добавлен**, как и routing: routing в compose требует граф вне Git (открытое решение B8). Сквозная проверка — `e2e.sh`.
 
+## Пересчёт после пропуска (B6, #7)
+
+Вход — StopMissed.v1 из очереди `planner.stop_missed.v1`, выход — PlanReady.v1 через `outbox` и ретранслятор. Код — [app/replan.py](app/replan.py). Расчёт тот же, что у `POST /v1/plans` (`compute()`): старт — позиция снимка, `departure_at` — её `recorded_at`, ручные параметры из `constraints`, топливо снимка. Вызов vehicle идёт с `X-On-Behalf-Of = owner_sub`, станции из `behind_station_ids` исключаются по id с `behind_position`, без запроса к routing.
+
+| Шаг | Что делает planner | Таблицы `planner_db` |
+|---|---|---|
+| tx1 | `INSERT … ON CONFLICT (trip_id, route_version, event_type) DO UPDATE attempt+1, lease_until=now()+15 с` — только при `processing`, истёкшей аренде и `attempt < 3` | `plan_requests` |
+| ключ уже конечный | расчёта нет, `published_at = NULL` у сохранённого PlanReady: уходит **тот же** `event_id`, ACK | `outbox` |
+| аренда свежая | копия в `.retry` через 5 с, попытка не считается | — |
+| tx2 | ограждение `WHERE status='processing' AND attempt=$мой`, затем план и PlanReady.v1 в одной транзакции, ACK после COMMIT | `plan_requests`, `plans`, `outbox` |
+| ошибка зависимости | попытка 1 и 2: освободить аренду, копия в `.retry` через 5 с и 30 с; попытка 3 или `no_route`: `failed` + PlanReady `failed` | `plan_requests`, `outbox` |
+| `planner_db` недоступна | копия в `.retry` через 30 с без счёта попыток | — |
+| неразбираемое или другая версия | `reject` → `planner.stop_missed.v1.dlq` | — |
+
+`prefetch=1`: сообщения обрабатываются по одному, остальные видны в очереди. Архитектура предлагала 4, но поток потребителя всё равно один.
+
+Повтор вычисления допустим (`attempt` 2 после падения во время расчёта), второго результата для ключа нет: `outbox` UNIQUE `(trip_id, route_version)`. Точка сбоя только для теста: `PLANNER_FAULT=crash_after_commit` — процесс выходит с кодом 70 сразу после COMMIT tx2, до ACK (`make e2e`).
+
+| Переменная | По умолчанию |
+|---|---|
+| `RABBITMQ_URL` | обязательна (пароль не логируется); без брокера синхронный `POST /v1/plans` работает, `/ready` показывает `checks.broker = "down"` |
+| `PLANNER_LEASE_S` | 15 |
+| `PLANNER_RETRY_DELAYS_S` | `5,30` (в e2e `1,2`) |
+| `PLANNER_BUSY_RETRY_S`, `PLANNER_DB_RETRY_S` | 5, 30 |
+| `PLANNER_FAULT` | пусто; `crash_after_commit` только в тестовом прогоне |
+
+Отличие от схемы PlanReady.v1: первая точка `geometry_polyline` — позиция снимка, привязанная routing к дороге (узел графа, точка OSRM), а не сырые GPS-координаты. Разница не больше `ROUTING_MAX_SNAP_M`; trip всё равно перепроецирует позицию на новую геометрию. Смещения станций посчитаны catalog по этой же геометрии, поэтому они с ней согласованы.
+
 ## Логи
 
-JSON: `timestamp`, `service`, `level`, `request_id`, `message`; итог `plan_created plan_id=… status=… candidates=… excluded=… unchecked=…`, отказы `routing_error`, `catalog_timeout`, `partial_dependency_timeout` с `reason`, `owner_mismatch`. Координаты водителя и токены в лог не пишутся.
+JSON: `timestamp`, `service`, `level`, `request_id`, `message`; пересчёт — `replan_started`, `replan_stored`, `replan_duplicate`, `lease_busy`, `lost_lease`, `replan_attempt_failed`, `replan_failed`, `event_published` с `trip_id`, `event_id`, `route_version` и `request_id` исходной точки; итог `plan_created plan_id=… status=… candidates=… excluded=… unchecked=…`, отказы `routing_error`, `catalog_timeout`, `partial_dependency_timeout` с `reason`, `owner_mismatch`. Координаты водителя и токены в лог не пишутся.
 
 ## Ограничения
 
-- Одна остановка. Цепочки остановок и GPS — вне B5. Пересчёт по StopMissed.v1 и исходящее PlanReady.v1 — B6 (#7).
+- Одна остановка. Цепочки остановок и GPS — вне B5. Пересчёт по StopMissed.v1 и исходящее PlanReady.v1 — раздел B6 выше.
 - Больше 100 станций с нужным топливом в коридоре не проверяются в одной волне (4 × 25): лишние попадают в `unchecked_station_ids` (честный `partial`). Причина называется прямо — «превышен лимит расчёта planner… повтор не поможет», а не отказ routing. Без кандидатов статус по контракту 502 `partial_dependency_failure` (или 504, если среди причин есть таймаут routing), но `detail` говорит о лимите.
 - Профиль (`vehicle_id`) планируется с точностью double, как его публикует vehicle. Пример расхождения: 33 л, резерв 5 л, расход профиля 7.0000000000000001, 400 км — planner по профилю `reachable_without_stop` (7.0 → 5 л на финише), а `vehicle /v1/range` по тому же профилю `reachable: false`; ручной ввод тех же чисел → `stop_required`. Решение ведущего (ревью f4f49a9).
 - catalog не сообщает об обрезке коридора на лимите 200: planner пишет в лог `corridor_at_limit`.
