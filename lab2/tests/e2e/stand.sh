@@ -20,6 +20,7 @@
 SERVICES="trip planner routing vehicle catalog auth mq pg"
 STAND_TOKEN="${STAND_TOKEN:-$(openssl rand -hex 8)}"
 STAND_CREATED=0
+STAND_IMPORT="${STAND_IMPORT:-0}"  # 1: also the import service (make faults: five DB-backed /ready)
 img() { echo "frp/$1:$run"; }
 own() { echo "--label frp.stand=$run --label frp.stand.token=$STAND_TOKEN"; }
 
@@ -38,7 +39,7 @@ stand_build() {
   b="$DOCKER build -q --label frp.stand=$run --label frp.stand.token=$STAND_TOKEN"
   $b -t "$(img postgres)" "$root/lab2/infra/postgres" >/dev/null
   $b -f "$root/lab2/auth/Dockerfile" -t "$(img auth)" "$root/lab2" >/dev/null
-  for s in catalog vehicle routing planner trip; do
+  for s in catalog vehicle routing planner trip $([ "$STAND_IMPORT" = 1 ] && echo import); do
     $b -f "$root/lab2/services/$s/Dockerfile" -t "$(img "$s")" "$root/lab2" >/dev/null
   done
   $b --build-arg "BASE=$(img catalog)" -f "$root/lab2/tests/contracts/Dockerfile" -t "$(img catalog-test)" "$root/lab2" >/dev/null
@@ -47,17 +48,21 @@ stand_build() {
 stand_env() {
   umask 077
   pw() { openssl rand -hex 16; }
-  cat_pw="$(pw)"; veh_pw="$(pw)"; pl_pw="$(pw)"; trip_pw="$(pw)"; mq_pw="$(pw)"
+  cat_pw="$(pw)"; veh_pw="$(pw)"; pl_pw="$(pw)"; trip_pw="$(pw)"; mq_pw="$(pw)"; imp_pw="$(pw)"
   planner_secret="$(pw)"; trip_secret="$(pw)"; import_secret="$(pw)"; driver_pw="$(pw)"; driver2_pw="$(pw)"
   mq="amqp://frp:$mq_pw@rabbitmq:5672/frp"
   { echo "POSTGRES_USER=frp_admin"; echo "POSTGRES_PASSWORD=$(pw)"; echo "POSTGRES_DB=postgres"
-    echo "IMPORT_DB_PASSWORD=$(pw)"; echo "CATALOG_DB_PASSWORD=$cat_pw"; echo "VEHICLE_DB_PASSWORD=$veh_pw"
+    echo "IMPORT_DB_PASSWORD=$imp_pw"; echo "CATALOG_DB_PASSWORD=$cat_pw"; echo "VEHICLE_DB_PASSWORD=$veh_pw"
     echo "PLANNER_DB_PASSWORD=$pl_pw"; echo "TRIP_DB_PASSWORD=$trip_pw"; } > "$dir/pg.env"
   { echo "RABBITMQ_DEFAULT_USER=frp"; echo "RABBITMQ_DEFAULT_PASS=$mq_pw"; echo "RABBITMQ_DEFAULT_VHOST=frp"; } > "$dir/mq.env"
   { echo "AUTH_TEST_USERS=driver:$driver_pw,driver2:$driver2_pw"
     echo "AUTH_SERVICE_CLIENTS=svc:planner:$planner_secret,svc:trip:$trip_secret,svc:import:$import_secret"; } > "$dir/auth.env"
   echo "DATABASE_URL=postgresql://catalog_svc:$cat_pw@postgres:5432/catalog_db" > "$dir/catalog.env"
   echo "DATABASE_URL=postgresql://vehicle_svc:$veh_pw@postgres:5432/vehicle_db" > "$dir/vehicle.env"
+  # import: the source is a closed local port — the stand never downloads anything
+  { echo "DATABASE_URL=postgresql://import_svc:$imp_pw@postgres:5432/import_db"
+    echo "IMPORT_CLIENT_SECRET=$import_secret"; echo "IMPORT_SOURCE_BASE=http://127.0.0.1:9/"
+    echo "IMPORT_REGIONS=romania=Europe/Bucharest"; } > "$dir/import.env"
   { echo "DATABASE_URL=postgresql://planner_svc:$pl_pw@postgres:5432/planner_db"
     echo "PLANNER_CLIENT_SECRET=$planner_secret"; echo "RABBITMQ_URL=$mq"; } > "$dir/planner.env"
   { echo "DATABASE_URL=postgresql://trip_svc:$trip_pw@postgres:5432/trip_db"
@@ -111,10 +116,16 @@ start_planner() { # extra docker args (e.g. -e PLANNER_FAULT=crash_after_commit)
     -e AUTH_TOKEN_URL=http://auth:8000/internal/v1/auth/service-token -e PLANNER_CLIENT_ID=svc:planner \
     --env-file "$dir/planner.env" "$@" "$(img planner)" >/dev/null
 }
-start_trip() {
+start_trip() { # extra docker args (e.g. -e TRIP_REPLAN_TIMEOUT_S=8)
   "$DOCKER" run -d --name "$run-trip" $(own) --network "$run" --network-alias trip $common -e PORT=8006 \
     -e PLANNER_URL=http://planner:8005 -e AUTH_TOKEN_URL=http://auth:8000/internal/v1/auth/service-token \
-    -e TRIP_CLIENT_ID=svc:trip --env-file "$dir/trip.env" "$(img trip)" >/dev/null
+    -e TRIP_CLIENT_ID=svc:trip --env-file "$dir/trip.env" "$@" "$(img trip)" >/dev/null
+}
+start_import() {
+  "$DOCKER" run -d --name "$run-import" $(own) --network "$run" --network-alias import $common \
+    -e SERVICE_NAME=import -e PORT=8001 -e CATALOG_URL=http://catalog:8002 \
+    -e AUTH_TOKEN_URL=http://auth:8000/internal/v1/auth/service-token -e IMPORT_CLIENT_ID=svc:import \
+    --env-file "$dir/import.env" "$(img import)" >/dev/null
 }
 start_routing() {
   "$DOCKER" run -d --name "$run-routing" $(own) --network "$run" --network-alias routing $common \
@@ -136,7 +147,7 @@ stand_start() {
   start_pg
   start_mq
   wait_pg
-  for s in catalog vehicle planner trip; do
+  for s in catalog vehicle planner trip $([ "$STAND_IMPORT" = 1 ] && echo import); do
     "$DOCKER" run --rm $(own) --network "$run" -e SERVICE_NAME="$s" --env-file "$dir/$s.env" "$(img "$s")" \
       python -m frp_platform.migrate migrations >/dev/null
   done
@@ -150,7 +161,9 @@ stand_start() {
   start_routing
   start_planner
   start_trip
-  for pair in auth:8000 catalog:8002 vehicle:8004 routing:8003 planner:8005 trip:8006; do
+  [ "$STAND_IMPORT" != 1 ] || start_import
+  for pair in auth:8000 catalog:8002 vehicle:8004 routing:8003 planner:8005 trip:8006 \
+              $([ "$STAND_IMPORT" = 1 ] && echo import:8001); do
     wait_ready "${pair%%:*}" "${pair##*:}"
   done
 }

@@ -105,7 +105,7 @@ fi
 leak_state() { # dir dirty(0|1)
   mkdir -p "$1/logs"; echo '{"nodes": {}}' > "$1/e2e-graph.json"
   openssl rand -hex 16 > "$1/secrets.txt"
-  for s in trip planner routing catalog vehicle auth; do : > "$1/logs/$s.log"; done
+  for s in trip planner routing catalog vehicle auth import; do : > "$1/logs/$s.log"; done
   python3 - "$1" "$2" <<'EOF'
 import json, sys
 d, dirty = sys.argv[1], sys.argv[2] == "1"

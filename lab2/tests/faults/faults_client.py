@@ -30,9 +30,9 @@ import e2e_client as e  # noqa: E402 - helpers of make e2e: login, gps points, S
 
 STATE = Path("/state")
 TRIP, PLANNER = e.TRIP, e.PLANNER
-READY = {"catalog": "http://catalog:8002", "vehicle": "http://vehicle:8004", "planner": PLANNER,
+READY = {"import": "http://import:8001", "catalog": "http://catalog:8002", "vehicle": "http://vehicle:8004", "planner": PLANNER,
          "trip": TRIP, "routing": "http://routing:8003", "auth": "http://auth:8000"}
-DB_SERVICES = ("catalog", "vehicle", "planner", "trip")
+DB_SERVICES = ("import", "catalog", "vehicle", "planner", "trip")  # the five with their own DB
 ROUTING_TIMEOUT_S, PLAN_BUDGET_S = 3.0, 8.0
 DB_PROBE_S, DB_QUERY_S = 2.0, 3.0
 MARGIN_S = 0.5
@@ -41,9 +41,19 @@ check = e.check
 
 # --- helpers ----------------------------------------------------------------------------------
 
-def http(method, url, body=None, token=None, rid=None, timeout=20, label=""):
+def _b64(part: str) -> bytes:
+    import base64
+    return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+
+def _hide(body):
+    """A problem body without the per-request fields: what tells a foreign id from a missing one."""
+    return {k: v for k, v in body.items() if k not in ("instance", "request_id")} if isinstance(body, dict) else body
+
+
+def http(method, url, body=None, token=None, rid=None, timeout=20, label="", extra=None):
     """One HTTP call: status, headers, body, seconds. The answer is kept for the leak scan."""
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **(extra or {})}
     if token:
         headers["Authorization"] = "Bearer " + token
     if rid:
@@ -127,11 +137,13 @@ def routing_hang():
     s = e.load()
     tok, rid = e.login(), str(uuid.uuid4())
     status, hdrs, body, secs = http("POST", f"{PLANNER}/v1/plans", s["plan_body"], tok, rid, label="plan routing frozen")
+    # Upper bound = the routing limit (Codex: 504 after 6 s passed with the 8.5 s bound)
     check("F1a routing завис: POST /v1/plans", f"504 routing_timeout problem+json, {ROUTING_TIMEOUT_S:g} с ≤ t ≤ "
-          f"{PLAN_BUDGET_S:g} с (бюджет), не пустой список",
+          f"{ROUTING_TIMEOUT_S:g} с + {MARGIN_S:g} с, не пустой список",
           f"{status} {code_of(body)}, {secs} с, request_id совпал: {isinstance(body, dict) and body.get('request_id') == rid}",
           status == 504 and problem_ok(status, hdrs, body, rid, "routing_timeout")
-          and ROUTING_TIMEOUT_S - 0.1 <= secs <= PLAN_BUDGET_S + MARGIN_S)
+          and ROUTING_TIMEOUT_S - 0.1 <= secs <= ROUTING_TIMEOUT_S + MARGIN_S)
+    check("F1a общий бюджет плана", f"≤ {PLAN_BUDGET_S:g} с", f"{secs} с", secs <= PLAN_BUDGET_S)
     check("F1a заголовок ошибки называет зависимость (контракт, пример 504)",
           "type /v1/problems/dependency-timeout, title «Сервис маршрутов не ответил вовремя», не «Внутренняя ошибка»",
           f"type {body.get('type')}, title «{body.get('title')}»",
@@ -211,9 +223,16 @@ def _db_fault(tag, label, probe_limit, query_limit):
           and hdrs.get("retry-after") is not None and secs <= query_limit + MARGIN_S)
     fact(label, "GET /v1/trips/{id}", f"запрос к БД {query_limit:g} с", secs, f"{status} {code_of(body)}",
          "trip /ready " + str(readies["trip"][0]), "")
-    fact(label, "GET /ready ×4 (catalog, vehicle, planner, trip)", f"проба БД {probe_limit:g} с",
+    fact(label, f"GET /ready ×{len(DB_SERVICES)} ({', '.join(DB_SERVICES)})", f"проба БД {probe_limit:g} с",
          max(r[2] for n, r in readies.items() if n in DB_SERVICES),
          "/".join(str(readies[n][0]) for n in DB_SERVICES), f"routing {readies['routing'][0]}, auth {readies['auth'][0]}", "")
+    rid = str(uuid.uuid4())
+    status, hdrs, body, secs = http("GET", f"{PLANNER}/v1/plans/{s['plan_id']}", token=tok, rid=rid, label=f"plan get {label}")
+    check(f"{tag} GET существующего /v1/plans/{{id}}", f"503 database_unavailable, Retry-After, за ≤ {query_limit:g} с",
+          f"{status} {code_of(body)}, Retry-After {hdrs.get('retry-after')}, {secs} с",
+          status == 503 and problem_ok(status, hdrs, body, rid, "database_unavailable")
+          and hdrs.get("retry-after") is not None and secs <= query_limit + MARGIN_S)
+    fact(label, "GET /v1/plans/{id}", f"запрос к БД {query_limit:g} с", secs, f"{status} {code_of(body)}", "", "")
     # POST /v1/plans asks vehicle first; vehicle's DB is down too, so either answer is honest:
     # planner's own 503, vehicle's error (502) or vehicle not answering within its 2 s (504).
     # First run expected only 503; the fact was 504 vehicle_timeout at 2.01 s (vehicle's pool
@@ -251,11 +270,11 @@ def db_back():
     status, _, body, _ = http("GET", f"{TRIP}/v1/trips/{s['trip_id']}", token=tok, label="trip db back")
     before = (STATE / "started_before").read_text().split()
     after = (STATE / "started_after").read_text().split()
-    check("F2 БД вернулась", "/ready ×4 = 200 без перезапуска сервисов; поездка прежняя",
+    check("F2 БД вернулась", f"/ready ×{len(DB_SERVICES)} = 200 без перезапуска сервисов; поездка прежняя",
           f"/ready {last}, через {rec} с; GET {status}, совпадает с v1: {body == s['trip_v1']}; "
           f"время старта контейнеров не изменилось: {before == after}",
           all(v == 200 for v in last.values()) and status == 200 and body == s["trip_v1"] and before == after)
-    fact("БД вернулась", "GET /ready ×4, GET /v1/trips/{id}", "", "", f"{status}, поездка прежняя: {body == s['trip_v1']}",
+    fact("БД вернулась", f"GET /ready ×{len(DB_SERVICES)}, GET /v1/trips/{{id}}", "", "", f"{status}, поездка прежняя: {body == s['trip_v1']}",
          "/ready " + "/".join(str(last[n]) for n in DB_SERVICES), f"{rec} с, без перезапуска: {before == after}")
 
 
@@ -435,6 +454,171 @@ def compute_back():
          f"{body['status']} v2, применений v2: {len(apps)}", s["c_ready"], f"{rec} с")
 
 
+# --- F3c a warm broker frozen (docker pause), Codex D5 -----------------------------------------
+PAUSE_OBSERVE_S = 30  # > db.run deadline of the old relay (10 s) and > the publisher heartbeat bound (~20 s)
+
+
+def _new_trip(prefix):
+    s = e.load()
+    tok = e.login()
+    status, _, plan, _ = http("POST", f"{PLANNER}/v1/plans", s["plan_body"], tok, label=f"plan {prefix}")
+    st, _, trip, _ = http("POST", f"{TRIP}/v1/trips", {"plan_id": plan["plan_id"], "selected_station_id": "st-node-170"},
+                          tok, label=f"trip {prefix}")
+    offs = {c["station_id"]: c["offset_along_route_m"] for c in plan["candidates"]}
+    return status, st, trip, offs
+
+
+def pause_trip():
+    """Before the pause: a trip, P1 before the station and P2 after it (the miss needs P3)."""
+    status, st, trip, offs = _new_trip("F3c")
+    tok, tid = e.login(), trip["trip_id"]
+    station = offs["st-node-170"]
+    p1 = int(math.floor((station - 300) / 500) * 500)
+    p2 = e.node_after(station + 600)
+    e.post_point(tok, tid, e.gps(1, p1, 10 * 60 + 28))
+    r2 = e.post_point(tok, tid, e.gps(2, p2, 10 * 60 + 33))
+    check("F3c поездка и P1, P2 до паузы брокера", "план 200, поездка 201, P2 accepted",
+          f"{status}, {st}, {r2[1].get('position_result')}", status == 200 and st == 201 and r2[1]["position_result"] == "accepted")
+    e.save(p_trip=tid, p_p3=p2 + 500)
+
+
+def pause_during():
+    """The broker is frozen: TCP alive, no answers. Nothing may hold a DB transaction for it."""
+    s = e.load()
+    tok, tid = e.login(), s["p_trip"]
+    t0 = float((STATE / "pause_t0").read_text())
+    rid = str(uuid.uuid4())
+    status, _, body, secs = http("POST", f"{TRIP}/v1/trips/{tid}/positions", e.gps(3, s["p_p3"], 10 * 60 + 36), tok, rid,
+                                 label="P3 F3c")
+    check("F3c P3 при замороженном брокере", "202 replanning v2 сразу (≤ 1 с)", f"{status} {body.get('status')} "
+          f"v{body.get('route_version')}, {secs} с", status == 202 and body["route_version"] == 2 and secs <= 1.0)
+    event_id = body["pending"]["event_id"]
+    worst_idle, api, attempts, row = 0.0, [], None, None
+    end = time.monotonic() + PAUSE_OBSERVE_S
+    created = None
+    while time.monotonic() < end:
+        idle = e.sql("E2E_TRIP_DB", "SELECT coalesce(max(extract(epoch FROM now() - state_change)), 0)"
+                                    " FROM pg_stat_activity WHERE usename = current_user"
+                                    " AND state = 'idle in transaction'")[0][0]
+        worst_idle = max(worst_idle, float(idle))
+        row = e.sql("E2E_TRIP_DB", "SELECT published_at IS NULL, publish_attempts, last_error FROM outbox"
+                                   " WHERE event_id = %s", (event_id,))[0]
+        if attempts is None and row[1] >= 1:
+            attempts = round(time.time() - t0, 1)
+        st, _, _, gs = http("GET", f"{TRIP}/v1/trips/{tid}", token=tok, label="trip F3c paused")
+        api.append((st, gs))
+        if created is None and time.monotonic() > end - PAUSE_OBSERVE_S / 2:  # Codex step 9: a new trip mid-pause
+            _, cst, ctrip, _ = _new_trip("F3c mid-pause")
+            created = (cst, ctrip.get("status"))
+        time.sleep(1)
+    rs, checks, _ = ready("trip")
+    check("F3c нет транзакций БД, ждущих брокер", "idle in transaction у trip_svc ≤ 5 с",
+          f"максимум {round(worst_idle, 1)} с", worst_idle <= 5)
+    check("F3c неудачная публикация записана, строка ждёт", "≤ 25 с после паузы: publish_attempts ≥ 1, "
+          "last_error, published_at пуст", f"через {attempts} с: {row}",
+          attempts is not None and attempts <= 25 and row[0] and row[2] is not None)
+    slow = [g for st, g in api if st != 200 or g > 1.0]
+    check("F3c API trip работает во время паузы", f"GET 200 ≤ 1 с все {len(api)}; новая поездка 201; /ready 200",
+          f"плохих {len(slow)} {slow[:3]}; новая {created}; /ready {rs} {checks}",
+          not slow and created and created[0] == 201 and rs == 200)
+    e.save(p_event=event_id, p_rid=rid)
+    fact("брокер заморожен (pause)", "outbox trip", "транзакция БД ≤ 5 с", round(worst_idle, 1),
+         f"попытка записана через {attempts} с", f"trip /ready {rs}, broker={checks.get('broker')}", "")
+
+
+def pause_logs():
+    s = e.load()
+    t0 = float((STATE / "pause_t0").read_text())
+    from datetime import datetime
+    def after(d):
+        return datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp() >= t0
+    bad = [d for d in _log("trip") if after(d) and d.get("message") in ("database_unavailable", "relay_round_failed")]
+    check("F3c лог trip: нет ложных отказов БД во время паузы брокера", "0 строк database_unavailable / relay_round_failed",
+          f"{len(bad)} {[(d['message'], d.get('error_type')) for d in bad[:3]]}", not bad)
+
+
+def pause_back():
+    s = e.load()
+    tok, tid = e.login(), s["p_trip"]
+    body = e.wait_trip(tok, tid, lambda b: b["status"] == "awaiting_selection" and b["route_version"] == 2, timeout=90)
+    rec = since_restore()
+    time.sleep(5)
+    snap = e.snapshot(tid)
+    apps = [(r[0], r[1]) for r in snap["plan_applications"]]
+    check("F3c брокер разморожен: одно применение", "awaiting_selection v2; plan_applications [(2, ready)]",
+          f"{body['status']} v{body['route_version']} через {rec} с; {apps}",
+          body["status"] == "awaiting_selection" and body["route_version"] == 2 and apps == [(2, "ready")])
+    fact("брокер разморожен", "GET /v1/trips/{id}", "", "", f"{body['status']} v2, применений v2: {len(apps)}", "", f"{rec} с")
+
+
+# --- F3d watchdog and a late PlanReady (trip with TRIP_REPLAN_TIMEOUT_S=8) -----------------------
+WATCHDOG_S = 8.0
+
+
+def wd_trip():
+    status, st, trip, offs = _new_trip("F3d")
+    tok, tid = e.login(), trip["trip_id"]
+    station = offs["st-node-170"]
+    p1 = int(math.floor((station - 300) / 500) * 500)
+    p2 = e.node_after(station + 600)
+    e.post_point(tok, tid, e.gps(1, p1, 10 * 60 + 28))
+    e.post_point(tok, tid, e.gps(2, p2, 10 * 60 + 33))
+    check("F3d поездка (trip со сторожем 8 с)", "план 200, поездка 201", f"{status}, {st}", status == 200 and st == 201)
+    e.save(w_trip=tid, w_p3=p2 + 500)
+
+
+def wd_miss():
+    """planner is stopped: nobody answers StopMissed; the watchdog ends the wait."""
+    s = e.load()
+    tok, tid = e.login(), s["w_trip"]
+    status, _, body, _ = http("POST", f"{TRIP}/v1/trips/{tid}/positions", e.gps(3, s["w_p3"], 10 * 60 + 36), tok,
+                              label="P3 F3d")
+    t0 = time.monotonic()
+    final = e.wait_trip(tok, tid, lambda b: b["status"] == "replan_failed", timeout=WATCHDOG_S + 10)
+    secs = round(time.monotonic() - t0, 1)
+    check("F3d сторож завершил ожидание", f"202 replanning v2, затем replan_failed replan_timeout за "
+          f"{WATCHDOG_S:g}–{WATCHDOG_S + 2:g} с (интервал проверки 1 с)",
+          f"{status} v{body.get('route_version')}; {final['status']} {(final.get('last_error') or {}).get('code')} за {secs} с",
+          status == 202 and final["status"] == "replan_failed" and final["last_error"]["code"] == "replan_timeout"
+          and WATCHDOG_S - 0.5 <= secs <= WATCHDOG_S + 2.5)
+    e.save(w_final=final)
+    fact("сторож (TRIP_REPLAN_TIMEOUT_S=8), planner остановлен", "GET /v1/trips/{id}", f"сторож {WATCHDOG_S:g} с",
+         secs, f"{final['status']} replan_timeout", "", "")
+
+
+def wd_late():
+    """planner is back and answers v2 late: the trip is no longer waiting, nothing is applied."""
+    s = e.load()
+    tok, tid = e.login(), s["w_trip"]
+    deadline, pub = time.monotonic() + 40, []
+    while time.monotonic() < deadline:
+        pub = e.sql("E2E_PLANNER_DB", "SELECT published_at IS NOT NULL FROM outbox WHERE trip_id = %s AND route_version = 2", (tid,))
+        if pub == [(True,)]:
+            break
+        time.sleep(0.5)
+    time.sleep(3)  # the late PlanReady reaches trip
+    snap = e.snapshot(tid)
+    _, _, now, _ = http("GET", f"{TRIP}/v1/trips/{tid}", token=tok, label="trip F3d late")
+    inbox = [(r[0], r[1]) for r in snap["inbox"]]
+    check("F3d поздний PlanReady v2 после сторожа", "PlanReady v2 опубликован; plan_applications пусто; inbox v2 не applied; "
+          "GET всё ещё replan_failed", f"опубликован {pub}; применения {snap['plan_applications']}; inbox {inbox}; GET {now['status']}",
+          pub == [(True,)] and snap["plan_applications"] == [] and inbox and all(o != "applied" for _, o in inbox)
+          and now["status"] == "replan_failed" and now == s["w_final"])
+
+
+def wd_replan():
+    s = e.load()
+    tok, tid = e.login(), s["w_trip"]
+    status, _, body, _ = http("POST", f"{TRIP}/v1/trips/{tid}/replan", {"expected_route_version": 2}, tok, label="replan F3d")
+    final = e.wait_trip(tok, tid, lambda b: b["status"] == "awaiting_selection" and b["route_version"] == 3, timeout=40)
+    time.sleep(3)
+    apps = [(r[0], r[1]) for r in e.snapshot(tid)["plan_applications"]]
+    check("F3d ручной повтор после сторожа", "202 v3; awaiting_selection v3; plan_applications [(3, ready)]",
+          f"{status} v{body.get('route_version')}; {final['status']} v{final['route_version']}; {apps}",
+          status == 202 and final["status"] == "awaiting_selection" and final["route_version"] == 3 and apps == [(3, "ready")])
+    fact("сторож: поздний v2 и повтор v3", "plan_applications", "", "", f"v2: 0, v3: {sum(1 for v, _ in apps if v == 3)}", "", "")
+
+
 # --- F4 access, identifiers, leaks --------------------------------------------------------------
 
 def access():
@@ -460,15 +644,35 @@ def access():
     missing = str(uuid.uuid4())
     for method, url, body in reqs[:5]:
         path = url.split("/", 3)[3].replace(tid, "{id}").replace(plan_id, "{id}")
-        st, _, b, _ = http(method, url, body, other, label=f"foreign {method} {path}")
-        st2, _, b2, _ = http(method, url.replace(tid, missing).replace(plan_id, missing), body, other,
-                             label=f"missing {method} {path}")
-        check(f"F4 чужой водитель: {method} /{path}", "404 как для несуществующего id (наличие скрыто)",
-              f"{st} {code_of(b)}; несуществующий: {st2} {code_of(b2)}",
-              st == 404 and st2 == 404 and code_of(b) == code_of(b2))
+        st, h1, b, _ = http(method, url, body, other, label=f"foreign {method} {path}")
+        st2, h2, b2, _ = http(method, url.replace(tid, missing).replace(plan_id, missing), body, other,
+                              label=f"missing {method} {path}")
+        same = _hide(b) == _hide(b2) and h1.get("content-type") == h2.get("content-type")
+        check(f"F4 чужой водитель: {method} /{path}", "404, тело без instance/request_id и тип ответа — как у "
+              "несуществующего id (наличие скрыто)", f"{st} {code_of(b)}; несуществующий: {st2} {code_of(b2)}; "
+              f"тела совпали: {same}", st == 404 and st2 == 404 and same)
     after_db = trip_row(tid)
     check("F4 чужая запись ничего не изменила", "строка trips та же (статус, версия, АЗС, seq)",
           f"до {before_db}, после {after_db}", before_db == after_db)
+    # the other driver names the owner in X-On-Behalf-Of: a user token never acts for someone else
+    owner_sub = json.loads(_b64(owner.split(".")[1]))["sub"]
+    for method, url, body in ((("GET", f"{TRIP}/v1/trips/{tid}", None)), ("GET", f"{PLANNER}/v1/plans/{plan_id}", None)):
+        st, _, b, _ = http(method, url, body, other, label="foreign on-behalf", extra={"X-On-Behalf-Of": owner_sub})
+        check(f"F4 чужой водитель с X-On-Behalf-Of владельца: {method} /{url.split('/', 3)[3].split('/')[1]}",
+              "404 (заголовок у пользовательского токена игнорируется)", f"{st} {code_of(b)}", st == 404)
+    st, _, b, _ = http("POST", f"{PLANNER}/v1/plans", {**s["plan_body"], "owner_id": owner_sub}, other, label="owner_id in body")
+    check("F4 owner_id в теле POST /v1/plans", "400 (поле запрещено, владелец только из токена)", f"{st} {code_of(b)}", st == 400)
+    st, _, b, _ = http("POST", f"{TRIP}/v1/trips", {"plan_id": plan_id, "selected_station_id": "st-node-170"}, other,
+                       label="foreign plan_id")
+    check("F4 чужой plan_id в POST /v1/trips", "404 plan_not_found", f"{st} {code_of(b)}", st == 404 and code_of(b) == "plan_not_found")
+    sv, _, veh, _ = http("POST", "http://vehicle:8004/v1/vehicles", {"fuel_type": "petrol", "tank_l": 50,
+                         "consumption_l_per_100km": 7, "label": "faults"}, owner, label="vehicle create")
+    by_vehicle = {k: v for k, v in s["plan_body"].items() if k != "vehicle"} | {"vehicle_id": veh.get("vehicle_id")}
+    so, _, bo, _ = http("POST", f"{PLANNER}/v1/plans", by_vehicle, owner, label="own vehicle_id")
+    sf, _, bf, _ = http("POST", f"{PLANNER}/v1/plans", by_vehicle, other, label="foreign vehicle_id")
+    check("F4 чужой vehicle_id в POST /v1/plans", "владелец 200; чужой 404 vehicle_not_found",
+          f"профиль {sv}; владелец {so} {bo.get('status') if isinstance(bo, dict) else bo}; чужой {sf} {code_of(bf)}",
+          sv == 201 and so == 200 and sf == 404 and code_of(bf) == "vehicle_not_found")
     status, _, body, _ = http("GET", f"{TRIP}/v1/trips/{tid}", token=owner, label="owner get after foreign")
     check("F4 владелец после попыток чужого", "200, ответ API тот же", f"{status}, тот же: {body == s['mq_final']}",
           status == 200 and body == s["mq_final"])
@@ -508,7 +712,7 @@ def ids():
           "8 звеньев: запрос, stop_missed, event_not_published, StopMissed, replan_started/stored, PlanReady, применение",
           f"{[(l, ok) for l, ok in found if not ok] or 'все найдены'}", all(ok for _, ok in found))
     fields = {"timestamp", "service", "level", "request_id", "message"}
-    for name in ("trip", "planner", "routing", "catalog", "vehicle", "auth"):
+    for name in ("trip", "planner", "routing", "catalog", "vehicle", "auth", "import"):
         lines = _log(name)
         missing = sum(1 for d in lines if not fields <= d.keys())
         check(f"F4 логи {name}: обязательные поля", "timestamp, service, level, request_id, message в каждой строке",
@@ -544,7 +748,7 @@ def leaks():
           f"{len(bad_secret)} {bad_secret[:3]}", not bad_secret)
     check("F4 ошибки без внутренних трассировок", f"0 из {len(errors)} ответов 4xx/5xx со stack trace, адресами БД/брокера",
           f"{len(bad_trace)} {bad_trace[:3]}", not bad_trace and len(errors) >= 20)
-    for name in ("trip", "planner", "routing", "catalog", "vehicle", "auth"):
+    for name in ("trip", "planner", "routing", "catalog", "vehicle", "auth", "import"):
         text = (STATE / "logs" / f"{name}.log").read_text(encoding="utf-8", errors="replace")
         hits = sum(1 for x in secrets if x in text) + len(JWT.findall(text)) + text.count("Bearer ")
         check(f"F4 лог {name} без секретов и токенов", "0 паролей, JWT и Bearer", f"{hits}", hits == 0)
@@ -552,7 +756,8 @@ def leaks():
 
 STEPS = {f.__name__: f for f in (setup, routing_hang, routing_down, routing_back, db_down, db_frozen, db_back,
                                  mq_down, mq_logs, mq_back, compute_trip, compute_miss,
-                                 compute_stored, compute_back, access, ids, leaks)}
+                                 compute_stored, compute_back, pause_trip, pause_during, pause_logs, pause_back,
+                                 wd_trip, wd_miss, wd_late, wd_replan, access, ids, leaks)}
 if __name__ == "__main__":
     STEPS[os.environ["E2E_STEP"]]()
     sys.exit(1 if e.FAILED else 0)

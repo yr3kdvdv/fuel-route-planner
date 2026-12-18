@@ -9,6 +9,10 @@
 #                trip_id, route_version, request_id (Codex D1); back → the plan applied ONCE
 #   F3b broker   stopped while planner computes (routing frozen, planner with a 30 s routing timeout):
 #                the result is stored, PlanReady waits in planner's outbox; back → applied ONCE
+#   F3c broker   frozen (docker pause) after it served traffic: no DB transaction waits for it, no
+#                false database_unavailable, the failed attempt is recorded, API answers; → ONCE
+#   F3d watchdog trip with an 8 s replan timeout, planner stopped → replan_failed; the late
+#                PlanReady after planner returns is NOT applied; POST /replan → v3 applied once
 #   F4 access    owner 200; no token / broken token 401; another driver: read and write → hiding 404
 #                (same as a missing id), nothing changed; request_id of one GPS point found across
 #                trip → broker → planner → broker → trip; no secrets or traces in answers and logs
@@ -31,6 +35,7 @@ esac
 case "$run" in *[!a-z0-9-]*) echo "FAULTS_RUN: only a-z, 0-9 and -"; exit 2 ;; esac
 dir="$(mktemp -d)"
 state="$dir/state"; mkdir -p "$state/logs"; chmod 777 "$state" "$state/logs"
+STAND_IMPORT=1  # five DB-backed services in F2 (import included)
 . "$root/lab2/tests/e2e/stand.sh"
 failed=""
 # Two separate clean-ups (Codex review of 2ef6924, D3): the temp dir is always ours and always
@@ -92,7 +97,7 @@ fault() {
 
 # Bring every stand container back (paused → unpause, stopped → start) and wait until ready.
 restore_all() {
-  for c in pg mq auth catalog vehicle routing planner trip; do
+  for c in pg mq auth catalog vehicle routing planner trip import; do
     st="$("$DOCKER" inspect -f '{{.State.Status}}' "$run-$c")"
     case "$st" in
       paused) fault unpause "$c" ;;
@@ -100,37 +105,40 @@ restore_all() {
     esac
   done
   wait_pg; wait_mq
-  for pair in auth:8000 catalog:8002 vehicle:8004 routing:8003 planner:8005 trip:8006; do
+  for pair in auth:8000 catalog:8002 vehicle:8004 routing:8003 planner:8005 trip:8006 import:8001; do
     wait_ready "${pair%%:*}" "${pair##*:}"
   done
 }
 
 client() { stand_client faults/faults_client.py "$1" || failed="$failed $1"; }
 started() { # start times of the service containers (a restart would change them)
-  for c in auth catalog vehicle routing planner trip; do "$DOCKER" inspect -f '{{.State.StartedAt}}' "$run-$c"; done
+  for c in auth catalog vehicle routing planner trip import; do "$DOCKER" inspect -f '{{.State.StartedAt}}' "$run-$c"; done
 }
 mark_restore() { now > "$state/restore_t0"; }
 dump_logs() {
-  for c in trip planner routing catalog vehicle auth; do "$DOCKER" logs "$run-$c" > "$state/logs/$c.log" 2>&1; done
-  # lines of planner containers replaced earlier in this run (F3b) come first
-  [ ! -f "$dir/planner-history.log" ] || { cat "$dir/planner-history.log" "$state/logs/planner.log" > "$dir/p.log"
-    mv "$dir/p.log" "$state/logs/planner.log"; }
+  for c in trip planner routing catalog vehicle auth import; do
+    "$DOCKER" logs "$run-$c" > "$dir/now.log" 2>&1
+    # lines of containers replaced earlier in this run (F3b planner, F3d trip) come first
+    cat $( [ -f "$dir/$c-history.log" ] && echo "$dir/$c-history.log") "$dir/now.log" > "$state/logs/$c.log"
+  done
   chmod 644 "$state"/logs/*.log
 }
-# replace_planner [docker args]: a planner of this run with other settings; its log lines are kept
-replace_planner() {
-  own_container planner || { echo "refused: $run-planner is not a container of this run"; exit 1; }
-  "$DOCKER" logs "$run-planner" >> "$dir/planner-history.log" 2>&1 || true
-  "$DOCKER" rm -f "$run-planner" >/dev/null || { echo "docker rm $run-planner failed"; exit 1; }
-  start_planner "$@"
-  wait_ready planner 8005
+# replace_svc <planner|trip> [docker args]: the same service of this run with other settings;
+# its earlier log lines are kept for the log checks
+replace_svc() {
+  svc="$1"; shift
+  own_container "$svc" || { echo "refused: $run-$svc is not a container of this run"; exit 1; }
+  "$DOCKER" logs "$run-$svc" >> "$dir/$svc-history.log" 2>&1 || true
+  "$DOCKER" rm -f "$run-$svc" >/dev/null || { echo "docker rm $run-$svc failed"; exit 1; }
+  "start_$svc" "$@"
+  case "$svc" in planner) wait_ready planner 8005 ;; trip) wait_ready trip 8006 ;; esac
 }
 # experiment <name> <function>: run, then ALWAYS restore and check isolation
 experiment() {
   echo "== $1"
   "$2" || failed="$failed $1"
   restore_all
-  echo "   restored: all 8 stand containers running and ready"
+  echo "   restored: all 9 stand containers running and ready"
   isolation_check "$1"
 }
 
@@ -166,7 +174,7 @@ exp_broker() {
   client mq_back
 }
 exp_broker_compute() {
-  replace_planner -e ROUTING_TIMEOUT_S=30  # the frozen routing must not time out while the broker goes
+  replace_svc planner -e ROUTING_TIMEOUT_S=30  # the frozen routing must not time out while the broker goes
   client compute_trip
   fault pause routing
   client compute_miss
@@ -175,7 +183,26 @@ exp_broker_compute() {
   client compute_stored
   fault start mq; mark_restore
   client compute_back
-  replace_planner                          # back to the stand's settings (ROUTING_TIMEOUT_S=3)
+  replace_svc planner                      # back to the stand's settings (ROUTING_TIMEOUT_S=3)
+}
+exp_broker_pause() {
+  client pause_trip
+  fault pause mq; now > "$state/pause_t0"
+  client pause_during
+  dump_logs
+  client pause_logs
+  fault unpause mq; mark_restore
+  client pause_back
+}
+exp_watchdog() {
+  replace_svc trip -e TRIP_REPLAN_TIMEOUT_S=8 -e TRIP_WATCHDOG_INTERVAL_S=1  # 120 s → 8 s for the test
+  client wd_trip
+  fault stop planner
+  client wd_miss
+  fault start planner; wait_ready planner 8005
+  client wd_late
+  client wd_replan
+  replace_svc trip                         # back to TRIP_REPLAN_TIMEOUT_S=120
 }
 exp_access() {
   dump_logs
@@ -200,6 +227,8 @@ experiment "F1 routing" exp_routing
 experiment "F2 database" exp_db
 experiment "F3 broker" exp_broker
 experiment "F3b broker lost while planner computes" exp_broker_compute
+experiment "F3c warm broker frozen (pause)" exp_broker_pause
+experiment "F3d watchdog and a late PlanReady" exp_watchdog
 experiment "F4 access, ids, leaks" exp_access
 
 echo "== table (no ids, no secrets)"

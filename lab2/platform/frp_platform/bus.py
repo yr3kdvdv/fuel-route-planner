@@ -47,12 +47,24 @@ def _pika():
     return pika
 
 
-def parameters(url: str):
+# A frozen broker (docker pause, a hung node) keeps TCP alive and never answers: a blocking
+# publish waits for its confirm until the heartbeat check gives up. A pika timer (call_later)
+# does not fire inside basic_publish (tried in B7). So the publisher connection gets a short
+# heartbeat: measured on a paused RabbitMQ 4.1, heartbeat 5 s → AMQPHeartbeatTimeout after
+# 19.8 s (heartbeat 30 s → 69.8 s). Consumers keep 30 s: planner's handler may compute for
+# seconds without servicing the connection.
+PUBLISH_HEARTBEAT_S = 5
+
+
+def parameters(url: str, heartbeat: int = 30):
     pika = _pika()
     params = pika.URLParameters(url)
-    params.heartbeat = 30
+    params.heartbeat = heartbeat
     params.blocked_connection_timeout = 10
     params.socket_timeout = 5
+    # the whole connect (TCP + AMQP handshake): a frozen broker accepts TCP and never answers;
+    # pika raises AMQPConnectorStackTimeout, which is NOT an AMQPError (see Publisher._channel)
+    params.stack_timeout = 15
     params.connection_attempts = 1
     params.client_properties = {"connection_name": "frp"}
     return params
@@ -86,12 +98,25 @@ def _confirmed_publish(ch, exchange: str, routing_key: str, body: bytes, props) 
 
 
 class Publisher:
-    """One connection per thread (pika connections are not thread-safe), confirm mode."""
+    """One connection, one owner thread (pika connections are not thread-safe), confirm mode.
+    The outbox relay owns its Publisher: publish, pump and close are called from the relay
+    thread only (B7 #8, Codex D5: a DB pool thread published while the relay thread closed)."""
 
     def __init__(self, url: str):
-        self.params = parameters(url)
+        self.params = parameters(url, heartbeat=PUBLISH_HEARTBEAT_S)
         self.conn = None
         self.ch = None
+
+    def connected(self) -> bool:
+        return self.conn is not None and self.conn.is_open
+
+    def pump(self, seconds: float) -> None:
+        """Service the idle connection (heartbeats) for up to `seconds`. Without it a broker
+        closes a publisher connection that was quiet longer than two heartbeats."""
+        try:
+            self.conn.process_data_events(time_limit=seconds)
+        except Exception:  # noqa: BLE001 - a dead connection is reopened by the next publish
+            self.close()
 
     def _channel(self):
         pika = _pika()
@@ -102,10 +127,7 @@ class Publisher:
                 self.ch = self.conn.channel()
                 self.ch.confirm_delivery()
                 self.ch.exchange_declare(EXCHANGE, "topic", durable=True)
-            except pika.exceptions.AMQPError as exc:
-                self.close()
-                raise BrokerDown(type(exc).__name__) from exc
-            except OSError as exc:
+            except Exception as exc:  # noqa: BLE001 - AMQPError, OSError, AMQPConnectorStackTimeout …
                 self.close()
                 raise BrokerDown(type(exc).__name__) from exc
         return self.ch
@@ -222,20 +244,32 @@ class OutboxRelay:
     """Background thread: publishes the service's `outbox` rows (transactional outbox).
 
     The service writes the event row in the same transaction as its own state change; this
-    relay sends what is not yet published:
+    relay sends what is not yet published, in three steps, with NO transaction open while the
+    network is used (B7 #8, Codex D5):
 
-        BEGIN; SELECT … FROM outbox WHERE published_at IS NULL … FOR UPDATE SKIP LOCKED;
-        publish each row and wait for the broker's confirm; UPDATE published_at; COMMIT
+        1. claim (short tx):  UPDATE outbox SET claimed_until = now() + lease
+                              WHERE event_id IN (SELECT … WHERE published_at IS NULL AND the
+                              claim is free or expired … FOR UPDATE SKIP LOCKED) RETURNING …
+        2. publish (no tx, relay thread): each row, wait for the broker's confirm; a frozen
+                              broker is given up by the publisher heartbeat (~20 s)
+        3. mark (short tx):   published_at = now() for the sent rows, last_error for the failed
+                              one, claim released for the rest — all conditional on
+                              published_at IS NULL
 
-    A crash after the confirm and before COMMIT publishes the same event_id again on the next
-    round: at-least-once, the consumers deduplicate. A broker outage leaves the rows in the
-    service's own database, nothing is lost. Table (identical in planner_db and trip_db):
-    outbox(event_id, event_type, routing_key, trip_id, route_version, request_id, body jsonb,
-    created_at, published_at, publish_attempts, last_error).
+    Before B7 the publish ran inside one db.run transaction in a DB pool thread: a frozen broker
+    kept the transaction "idle in transaction", db.run gave up after 10 s with a false
+    database_unavailable, and the relay thread closed the Publisher while the pool thread was
+    still publishing on it. A crash after the confirm and before step 3 publishes the same
+    event_id again when the lease ends: at-least-once, the consumers deduplicate. A broker
+    outage leaves the rows in the service's own database, nothing is lost. Table (identical in
+    planner_db and trip_db): outbox(event_id, event_type, routing_key, trip_id, route_version,
+    request_id, body jsonb, created_at, published_at, publish_attempts, last_error, claimed_until).
     """
 
-    def __init__(self, db, url: str, *, interval_s: float = 0.5, batch: int = 20, name: str = "relay"):
+    def __init__(self, db, url: str, *, interval_s: float = 0.5, batch: int = 20, name: str = "relay",
+                 lease_s: float = 60.0):
         self.db, self.url, self.interval_s, self.batch = db, url, interval_s, batch
+        self.lease_s = lease_s  # > the longest publish of one round (one frozen publish ~20 s)
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.thread = threading.Thread(target=self._run, name=name, daemon=True)
@@ -249,46 +283,75 @@ class OutboxRelay:
         self.wake.set()
 
     def nudge(self) -> None:
-        """Called after a commit that added a row: publish now instead of at the next tick."""
+        """Called after a commit that added a row: publish now instead of at the next tick.
+        Only sets an event: other threads never touch the Publisher."""
         self.wake.set()
 
     def once(self) -> int:
         if self.publisher is None:
             self.publisher = Publisher(self.url)
-        pub, limit = self.publisher, self.batch
+        pub, limit, lease = self.publisher, self.batch, self.lease_s
 
-        def work(conn):
-            rows = conn.execute(
-                "SELECT event_id, event_type, routing_key, trip_id, route_version, request_id,"
-                " body::text FROM outbox WHERE published_at IS NULL"
-                " ORDER BY created_at, event_id LIMIT %s FOR UPDATE SKIP LOCKED", (limit,)).fetchall()
-            sent, error = [], None
-            for event_id, event_type, key, trip_id, version, rid, body in rows:
-                # the relay thread has no request context: the ids come from the outbox row,
-                # on success and on failure alike (B7 #8, Codex D1)
-                ids = {"event_id": str(event_id), "trip_id": str(trip_id), "route_version": version,
-                       "request_id": str(rid) if rid else "-"}
-                try:
-                    pub.publish(key, body.encode(), message_id=str(event_id), event_type=event_type)
-                except (BrokerDown, PublishRejected) as exc:
-                    error = (event_id, type(exc).__name__, ids)
-                    break
-                sent.append(event_id)
-                log.info(f"event_published {event_type}", extra=ids)
+        def claim(conn):
+            return conn.execute(
+                "UPDATE outbox SET claimed_until = now() + make_interval(secs => %s)"
+                " WHERE event_id IN (SELECT event_id FROM outbox WHERE published_at IS NULL"
+                " AND (claimed_until IS NULL OR claimed_until < now())"
+                " ORDER BY created_at, event_id LIMIT %s FOR UPDATE SKIP LOCKED)"
+                " RETURNING event_id, event_type, routing_key, trip_id, route_version, request_id,"
+                " body::text, created_at", (lease, limit)).fetchall()
+
+        rows = sorted(self.db.run(claim, timeout_s=5), key=lambda r: (r[7], str(r[0])))
+        if not rows:
+            return 0
+        sent, error, rest = [], None, []
+        for i, (event_id, event_type, key, trip_id, version, rid, body, _) in enumerate(rows):
+            # the relay thread has no request context: the ids come from the outbox row,
+            # on success and on failure alike (B7 #8, Codex D1)
+            ids = {"event_id": str(event_id), "trip_id": str(trip_id), "route_version": version,
+                   "request_id": str(rid) if rid else "-"}
+            try:
+                pub.publish(key, body.encode(), message_id=str(event_id), event_type=event_type)
+            except Exception as exc:  # noqa: BLE001 - any failure: record it, release the claim
+                # (make faults F3c: a non-AMQP connect error escaped and the rows waited a lease)
+                error = (event_id, type(exc).__name__, ids)
+                rest = [r[0] for r in rows[i + 1:]]
+                break
+            sent.append(event_id)
+            log.info(f"event_published {event_type}", extra=ids)
+
+        def mark(conn):
             if sent:
-                conn.execute("UPDATE outbox SET published_at = now(), publish_attempts ="
-                             " publish_attempts + 1, last_error = NULL WHERE event_id = ANY(%s)",
-                             (sent,))
+                conn.execute("UPDATE outbox SET published_at = now(), publish_attempts = publish_attempts + 1,"
+                             " last_error = NULL, claimed_until = NULL"
+                             " WHERE event_id = ANY(%s) AND published_at IS NULL", (sent,))
             if error:
-                conn.execute("UPDATE outbox SET publish_attempts = publish_attempts + 1,"
-                             " last_error = %s WHERE event_id = %s", (error[1], error[0]))
-                log.warning("event_not_published", extra={**error[2], "error_type": error[1]})
-            return len(sent), error is not None
+                conn.execute("UPDATE outbox SET publish_attempts = publish_attempts + 1, last_error = %s,"
+                             " claimed_until = NULL WHERE event_id = %s AND published_at IS NULL",
+                             (error[1], error[0]))
+            if rest:
+                conn.execute("UPDATE outbox SET claimed_until = NULL"
+                             " WHERE event_id = ANY(%s) AND published_at IS NULL", (rest,))
 
-        sent, failed = self.db.run(work, timeout_s=10)
-        if failed:
+        self.db.run(mark, timeout_s=5)
+        if error:
+            log.warning("event_not_published", extra={**error[2], "error_type": error[1]})
             raise BrokerDown("publish failed")
-        return sent
+        return len(sent)
+
+    def _idle(self, seconds: float) -> None:
+        """Wait up to `seconds` or until nudged, servicing the publisher connection meanwhile."""
+        end = time.monotonic() + seconds
+        while not self.wake.is_set() and not self.stop.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            pub = self.publisher
+            if pub is not None and pub.connected():
+                pub.pump(min(left, 0.25))
+            else:
+                self.wake.wait(min(left, 0.25))
+        self.wake.clear()
 
     def _run(self) -> None:
         backoff = self.interval_s
@@ -304,7 +367,6 @@ class OutboxRelay:
                 if self.publisher is not None:
                     self.publisher.close()
                 backoff = min(max(backoff * 2, 1.0), 5.0)
-            self.wake.wait(backoff)
-            self.wake.clear()
+            self._idle(backoff)
         if self.publisher is not None:
             self.publisher.close()
