@@ -7,17 +7,41 @@
 #   dir     private temp dir (env files with the random secrets, 0600)
 #   state   dir shared with the client container (/state): graph, ids, dumped logs
 # Passwords and client secrets are random per run, kept in "$dir" (one env file per container),
-# never printed. Containers get the label frp.stand=$run (used by the faults isolation check).
+# never printed.
+#
+# Ownership (Codex review of 2ef6924, D3): everything the stand creates — containers, network,
+# volume, images — carries frp.stand=$run and frp.stand.token=$STAND_TOKEN (random per run).
+# stand_preflight refuses a name that already exists BEFORE anything is created; stand_remove
+# deletes only resources that carry this run's token, by ID, after checking name and label, and
+# only once the run has started creating (STAND_CREATED=1). A same-name resource of someone else
+# is never touched. Images are tagged frp/<name>:$run, not the shared frp/<name>:dev of `make up`
+# and the other test scripts, so parallel runs from other worktrees cannot swap them.
 
 SERVICES="trip planner routing vehicle catalog auth mq pg"
+STAND_TOKEN="${STAND_TOKEN:-$(openssl rand -hex 8)}"
+STAND_CREATED=0
+img() { echo "frp/$1:$run"; }
+own() { echo "--label frp.stand=$run --label frp.stand.token=$STAND_TOKEN"; }
+
+# Refuse to start if any container, network or volume with this run's names exists (creates nothing).
+stand_preflight() {
+  "$DOCKER" info >/dev/null 2>&1 || { echo "preflight: Docker is not reachable"; exit 1; }
+  if [ -n "$("$DOCKER" ps -aq --filter "name=^$run-")" ] || [ -n "$("$DOCKER" ps -aq --filter "name=^$run\$")" ] \
+     || "$DOCKER" network inspect "$run" >/dev/null 2>&1 || "$DOCKER" volume inspect "$run-pgdata" >/dev/null 2>&1 \
+     || [ -n "$("$DOCKER" images -q --filter "reference=frp/*:$run")" ]; then
+    echo "preflight: $run-* already exists, refusing to touch it"; exit 1
+  fi
+}
 
 stand_build() {
-  "$DOCKER" build -q -t frp/postgres:17.12-postgis3.7 "$root/lab2/infra/postgres" >/dev/null
-  "$DOCKER" build -q -f "$root/lab2/auth/Dockerfile" -t frp/auth:dev "$root/lab2" >/dev/null
+  STAND_CREATED=1  # from here on stand_remove may delete (only what carries STAND_TOKEN)
+  b="$DOCKER build -q --label frp.stand=$run --label frp.stand.token=$STAND_TOKEN"
+  $b -t "$(img postgres)" "$root/lab2/infra/postgres" >/dev/null
+  $b -f "$root/lab2/auth/Dockerfile" -t "$(img auth)" "$root/lab2" >/dev/null
   for s in catalog vehicle routing planner trip; do
-    "$DOCKER" build -q -f "$root/lab2/services/$s/Dockerfile" -t "frp/$s:dev" "$root/lab2" >/dev/null
+    $b -f "$root/lab2/services/$s/Dockerfile" -t "$(img "$s")" "$root/lab2" >/dev/null
   done
-  "$DOCKER" build -q -f "$root/lab2/tests/contracts/Dockerfile" -t frp/catalog-test:dev "$root/lab2" >/dev/null
+  $b --build-arg "BASE=$(img catalog)" -f "$root/lab2/tests/contracts/Dockerfile" -t "$(img catalog-test)" "$root/lab2" >/dev/null
 }
 
 stand_env() {
@@ -50,7 +74,7 @@ stand_env() {
 
 stand_graph() {
   # the road graph (a node every 500 m) is derived from the planner fixtures, not kept in Git
-  "$DOCKER" run --rm --network none -v "$root/lab2/tests:/tests:ro" -v "$state:/out" frp/catalog-test:dev \
+  "$DOCKER" run --rm $(own) --network none -v "$root/lab2/tests:/tests:ro" -v "$state:/out" "$(img catalog-test)" \
     python /tests/e2e/data/make_graph.py /out/e2e-graph.json
   # No chmod here: the file belongs to the container user (svc, uid 10001) and is created 0644
   # (umask 022), readable by routing (same user). On Linux the runner user may not change the
@@ -59,8 +83,8 @@ stand_graph() {
 }
 
 start_pg() {
-  "$DOCKER" run -d --name "$run-pg" --label "frp.stand=$run" --network "$run" --network-alias postgres \
-    --env-file "$dir/pg.env" -v "$run-pgdata:/var/lib/postgresql/data" frp/postgres:17.12-postgis3.7 >/dev/null
+  "$DOCKER" run -d --name "$run-pg" $(own) --network "$run" --network-alias postgres \
+    --env-file "$dir/pg.env" -v "$run-pgdata:/var/lib/postgresql/data" "$(img postgres)" >/dev/null
 }
 wait_pg() {
   i=0
@@ -69,7 +93,7 @@ wait_pg() {
   done
 }
 start_mq() {
-  "$DOCKER" run -d --name "$run-mq" --label "frp.stand=$run" --hostname "$run-mq" --network "$run" \
+  "$DOCKER" run -d --name "$run-mq" $(own) --hostname "$run-mq" --network "$run" \
     --network-alias rabbitmq --env-file "$dir/mq.env" rabbitmq:4.1-management-alpine >/dev/null
 }
 wait_mq() {
@@ -81,21 +105,21 @@ wait_mq() {
   done
 }
 start_planner() { # extra docker args (e.g. -e PLANNER_FAULT=crash_after_commit)
-  "$DOCKER" run -d --name "$run-planner" --label "frp.stand=$run" --network "$run" --network-alias planner $common \
+  "$DOCKER" run -d --name "$run-planner" $(own) --network "$run" --network-alias planner $common \
     -e PORT=8005 -e ON_BEHALF_ALLOWED_CALLERS=svc:trip -e PLANNER_RETRY_DELAYS_S=1,2 \
     -e ROUTING_URL=http://routing:8003 -e CATALOG_URL=http://catalog:8002 -e VEHICLE_URL=http://vehicle:8004 \
     -e AUTH_TOKEN_URL=http://auth:8000/internal/v1/auth/service-token -e PLANNER_CLIENT_ID=svc:planner \
-    --env-file "$dir/planner.env" "$@" frp/planner:dev >/dev/null
+    --env-file "$dir/planner.env" "$@" "$(img planner)" >/dev/null
 }
 start_trip() {
-  "$DOCKER" run -d --name "$run-trip" --label "frp.stand=$run" --network "$run" --network-alias trip $common -e PORT=8006 \
+  "$DOCKER" run -d --name "$run-trip" $(own) --network "$run" --network-alias trip $common -e PORT=8006 \
     -e PLANNER_URL=http://planner:8005 -e AUTH_TOKEN_URL=http://auth:8000/internal/v1/auth/service-token \
-    -e TRIP_CLIENT_ID=svc:trip --env-file "$dir/trip.env" frp/trip:dev >/dev/null
+    -e TRIP_CLIENT_ID=svc:trip --env-file "$dir/trip.env" "$(img trip)" >/dev/null
 }
 start_routing() {
-  "$DOCKER" run -d --name "$run-routing" --label "frp.stand=$run" --network "$run" --network-alias routing $common \
+  "$DOCKER" run -d --name "$run-routing" $(own) --network "$run" --network-alias routing $common \
     -e PORT=8003 -e ROUTING_ENGINE=fixture -e ROUTING_FIXTURE_FILE=/srv/test-data/e2e-graph.json \
-    -v "$state/e2e-graph.json:/srv/test-data/e2e-graph.json:ro" frp/routing:dev >/dev/null
+    -v "$state/e2e-graph.json:/srv/test-data/e2e-graph.json:ro" "$(img routing)" >/dev/null
 }
 wait_ready() { # name port
   i=0
@@ -106,22 +130,23 @@ wait_ready() { # name port
 
 # postgres, rabbitmq, migrations, auth, catalog, vehicle, routing, planner, trip — all ready
 stand_start() {
-  "$DOCKER" network create --label "frp.stand=$run" "$run" >/dev/null
-  "$DOCKER" volume create --label "frp.stand=$run" "$run-pgdata" >/dev/null
+  STAND_CREATED=1
+  "$DOCKER" network create $(own) "$run" >/dev/null
+  "$DOCKER" volume create $(own) "$run-pgdata" >/dev/null
   start_pg
   start_mq
   wait_pg
   for s in catalog vehicle planner trip; do
-    "$DOCKER" run --rm --network "$run" -e SERVICE_NAME="$s" --env-file "$dir/$s.env" "frp/$s:dev" \
+    "$DOCKER" run --rm $(own) --network "$run" -e SERVICE_NAME="$s" --env-file "$dir/$s.env" "$(img "$s")" \
       python -m frp_platform.migrate migrations >/dev/null
   done
   wait_mq
-  "$DOCKER" run -d --name "$run-auth" --label "frp.stand=$run" --network "$run" --network-alias auth $common \
-    -e SERVICE_NAME=auth --env-file "$dir/auth.env" frp/auth:dev >/dev/null
-  "$DOCKER" run -d --name "$run-catalog" --label "frp.stand=$run" --network "$run" --network-alias catalog $common \
-    -e PORT=8002 -e CATALOG_BATCH_CALLERS=svc:import --env-file "$dir/catalog.env" frp/catalog:dev >/dev/null
-  "$DOCKER" run -d --name "$run-vehicle" --label "frp.stand=$run" --network "$run" --network-alias vehicle $common \
-    -e PORT=8004 -e ON_BEHALF_ALLOWED_CALLERS=svc:planner --env-file "$dir/vehicle.env" frp/vehicle:dev >/dev/null
+  "$DOCKER" run -d --name "$run-auth" $(own) --network "$run" --network-alias auth $common \
+    -e SERVICE_NAME=auth --env-file "$dir/auth.env" "$(img auth)" >/dev/null
+  "$DOCKER" run -d --name "$run-catalog" $(own) --network "$run" --network-alias catalog $common \
+    -e PORT=8002 -e CATALOG_BATCH_CALLERS=svc:import --env-file "$dir/catalog.env" "$(img catalog)" >/dev/null
+  "$DOCKER" run -d --name "$run-vehicle" $(own) --network "$run" --network-alias vehicle $common \
+    -e PORT=8004 -e ON_BEHALF_ALLOWED_CALLERS=svc:planner --env-file "$dir/vehicle.env" "$(img vehicle)" >/dev/null
   start_routing
   start_planner
   start_trip
@@ -130,18 +155,33 @@ stand_start() {
   done
 }
 
-# Removes only what this run created: the containers by name, the volume, the network.
+# Removes only what this run created: resources with this run's token, by ID, after a second
+# check of the name and the frp.stand label. Nothing at all before the run started creating.
 stand_remove() {
-  # -v: also anonymous volumes the images declare (rabbitmq: /var/lib/rabbitmq); the named
-  # postgres volume is not touched by -v and is removed explicitly below
-  for c in $SERVICES; do "$DOCKER" rm -f -v "$run-$c" >/dev/null 2>&1 || true; done
-  "$DOCKER" volume rm "$run-pgdata" >/dev/null 2>&1 || true
-  "$DOCKER" network rm "$run" >/dev/null 2>&1 || true
+  [ "$STAND_CREATED" = 1 ] || return 0
+  f="label=frp.stand.token=$STAND_TOKEN"
+  for id in $("$DOCKER" ps -aq --filter "$f"); do
+    meta="$("$DOCKER" inspect -f '{{.Name}} {{index .Config.Labels "frp.stand"}}' "$id" 2>/dev/null || true)"
+    case "$meta" in "/$run-"*" $run") ;; *) continue ;; esac
+    # -v: also the anonymous volume the image declares (rabbitmq: /var/lib/rabbitmq)
+    "$DOCKER" rm -f -v "$id" >/dev/null 2>&1 || true
+  done
+  for v in $("$DOCKER" volume ls -q --filter "$f"); do
+    [ "$v" = "$run-pgdata" ] && [ "$("$DOCKER" volume inspect -f '{{index .Labels "frp.stand"}}' "$v")" = "$run" ] \
+      && "$DOCKER" volume rm "$v" >/dev/null 2>&1 || true
+  done
+  for n in $("$DOCKER" network ls -q --filter "$f"); do
+    [ "$("$DOCKER" network inspect -f '{{.Name}} {{index .Labels "frp.stand"}}' "$n")" = "$run $run" ] \
+      && "$DOCKER" network rm "$n" >/dev/null 2>&1 || true
+  done
+  for ref in $("$DOCKER" images --filter "$f" --format '{{.Repository}}:{{.Tag}}'); do
+    case "$ref" in frp/*:"$run") "$DOCKER" image rm "$ref" >/dev/null 2>&1 || true ;; esac
+  done
 }
 
 # client <script> <step>: the test tools image as driver and inspector, on the stand's network
 stand_client() {
-  "$DOCKER" run --rm --network "$run" --env-file "$dir/client.env" -e E2E_STEP="$2" \
+  "$DOCKER" run --rm $(own) --network "$run" --env-file "$dir/client.env" -e E2E_STEP="$2" \
     -v "$root/lab2/tests:/tests:ro" -v "$root/lab2/contracts:/contracts:ro" -v "$state:/state" \
-    frp/catalog-test:dev python "/tests/$1"
+    "$(img catalog-test)" python "/tests/$1"
 }

@@ -7,6 +7,8 @@
 #                503 database_unavailable to the driver; back → ready, same trip, no restart
 #   F3 broker    stop → GPS still accepted, StopMissed waits in trip's outbox, the log line keeps
 #                trip_id, route_version, request_id (Codex D1); back → the plan applied ONCE
+#   F3b broker   stopped while planner computes (routing frozen, planner with a 30 s routing timeout):
+#                the result is stored, PlanReady waits in planner's outbox; back → applied ONCE
 #   F4 access    owner 200; no token / broken token 401; another driver: read and write → hiding 404
 #                (same as a missing id), nothing changed; request_id of one GPS point found across
 #                trip → broker → planner → broker → trip; no secrets or traces in answers and logs
@@ -21,20 +23,30 @@
 set -eu
 DOCKER="${DOCKER:-docker}"
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
-run="frp-faults-$$"
+run="${FAULTS_RUN:-frp-faults-$$}"  # FAULTS_RUN: only for selftest.sh (prefix conflict case)
+case "$run" in
+  frp-faults-*) ;;
+  *) echo "FAULTS_RUN must start with frp-faults-"; exit 2 ;;
+esac
+case "$run" in *[!a-z0-9-]*) echo "FAULTS_RUN: only a-z, 0-9 and -"; exit 2 ;; esac
 dir="$(mktemp -d)"
 state="$dir/state"; mkdir -p "$state/logs"; chmod 777 "$state" "$state/logs"
 . "$root/lab2/tests/e2e/stand.sh"
 failed=""
+# Two separate clean-ups (Codex review of 2ef6924, D3): the temp dir is always ours and always
+# removed; Docker resources only if this run created them, and only those with its token
+# (stand_remove). A preflight refusal therefore deletes nothing and prints no foreign logs.
 cleanup() {
   code=$?
-  if [ "$code" -ne 0 ]; then
-    echo "--- faults failed (exit $code): last log lines ---"
-    for c in trip planner; do echo "[$c]"; "$DOCKER" logs --tail 25 "$run-$c" 2>&1 || true; done
+  if [ "$STAND_CREATED" = 1 ]; then
+    if [ "$code" -ne 0 ]; then
+      echo "--- faults failed (exit $code): last log lines ---"
+      for c in trip planner; do echo "[$c]"; own_container "$c" && "$DOCKER" logs --tail 25 "$run-$c" 2>&1 || true; done
+    fi
+    stand_remove
+    echo "faults environment removed (only resources with this run's token)"
   fi
-  stand_remove
   rm -rf "$dir"
-  echo "faults environment removed (containers, network, volume)"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -51,11 +63,7 @@ foreign() {
 }
 
 preflight() {
-  "$DOCKER" info >/dev/null 2>&1 || { echo "preflight: Docker is not reachable"; exit 1; }
-  if [ -n "$("$DOCKER" ps -aq --filter "name=^$run-")" ] || "$DOCKER" network inspect "$run" >/dev/null 2>&1 \
-     || "$DOCKER" volume inspect "$run-pgdata" >/dev/null 2>&1; then
-    echo "preflight: $run-* already exists, refusing to touch it"; exit 1
-  fi
+  stand_preflight  # exits if any name of this run is taken; nothing is created before it
   foreign > "$dir/foreign.before"
   echo "preflight: prefix $run is free; $(wc -l < "$dir/foreign.before" | tr -d ' ') other containers recorded, will not be touched"
 }
@@ -72,9 +80,12 @@ isolation_check() {
 }
 
 # fault <stop|pause|unpause|start> <service>: only containers of this run
+own_container() { # <service>: the container carries this run's label AND token
+  [ "$("$DOCKER" inspect -f '{{index .Config.Labels "frp.stand"}} {{index .Config.Labels "frp.stand.token"}}' \
+        "$run-$1" 2>/dev/null || true)" = "$run $STAND_TOKEN" ]
+}
 fault() {
-  label="$("$DOCKER" inspect -f '{{index .Config.Labels "frp.stand"}}' "$run-$2" 2>/dev/null || true)"
-  [ "$label" = "$run" ] || { echo "refused: $run-$2 is not a container of this run"; exit 1; }
+  own_container "$2" || { echo "refused: $run-$2 is not a container of this run"; exit 1; }
   # explicit exit: inside `experiment` (an `||` context) POSIX sh ignores set -e
   "$DOCKER" "$1" "$run-$2" >/dev/null || { echo "docker $1 $run-$2 failed"; exit 1; }
 }
@@ -101,7 +112,18 @@ started() { # start times of the service containers (a restart would change them
 mark_restore() { now > "$state/restore_t0"; }
 dump_logs() {
   for c in trip planner routing catalog vehicle auth; do "$DOCKER" logs "$run-$c" > "$state/logs/$c.log" 2>&1; done
+  # lines of planner containers replaced earlier in this run (F3b) come first
+  [ ! -f "$dir/planner-history.log" ] || { cat "$dir/planner-history.log" "$state/logs/planner.log" > "$dir/p.log"
+    mv "$dir/p.log" "$state/logs/planner.log"; }
   chmod 644 "$state"/logs/*.log
+}
+# replace_planner [docker args]: a planner of this run with other settings; its log lines are kept
+replace_planner() {
+  own_container planner || { echo "refused: $run-planner is not a container of this run"; exit 1; }
+  "$DOCKER" logs "$run-planner" >> "$dir/planner-history.log" 2>&1 || true
+  "$DOCKER" rm -f "$run-planner" >/dev/null || { echo "docker rm $run-planner failed"; exit 1; }
+  start_planner "$@"
+  wait_ready planner 8005
 }
 # experiment <name> <function>: run, then ALWAYS restore and check isolation
 experiment() {
@@ -143,6 +165,18 @@ exp_broker() {
   fault start mq; mark_restore
   client mq_back
 }
+exp_broker_compute() {
+  replace_planner -e ROUTING_TIMEOUT_S=30  # the frozen routing must not time out while the broker goes
+  client compute_trip
+  fault pause routing
+  client compute_miss
+  fault stop mq
+  fault unpause routing
+  client compute_stored
+  fault start mq; mark_restore
+  client compute_back
+  replace_planner                          # back to the stand's settings (ROUTING_TIMEOUT_S=3)
+}
 exp_access() {
   dump_logs
   client access
@@ -152,7 +186,7 @@ exp_access() {
 }
 
 preflight
-echo "== build images (own Dockerfile per service)"
+echo "== build images (own Dockerfile per service, tag :$run)"
 stand_build
 stand_env
 cp "$dir/secrets.txt" "$state/secrets.txt"; chmod 644 "$state/secrets.txt"  # for the leak scan only
@@ -165,6 +199,7 @@ client setup
 experiment "F1 routing" exp_routing
 experiment "F2 database" exp_db
 experiment "F3 broker" exp_broker
+experiment "F3b broker lost while planner computes" exp_broker_compute
 experiment "F4 access, ids, leaks" exp_access
 
 echo "== table (no ids, no secrets)"

@@ -89,7 +89,9 @@ e2e:
 
 # Own stand (frp-faults-*, the same containers as e2e): one dependency down at a time, restored and
 # checked after every experiment; containers outside test stands are recorded and must not change. ~4 min.
+# selftest first: prefix conflict must delete nothing foreign, the leak scan must catch a token.
 faults:
+	DOCKER="$(DOCKER)" sh lab2/tests/faults/selftest.sh
 	DOCKER="$(DOCKER)" sh lab2/tests/faults/run.sh
 
 # Real local OSRM on a graph outside Git (OSRM_DATA_DIR, see lab2/docs/routing-graph.md).

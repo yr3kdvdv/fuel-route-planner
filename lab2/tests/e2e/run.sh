@@ -26,15 +26,19 @@ run="frp-e2e-$$"
 dir="$(mktemp -d)"
 state="$dir/state"; mkdir -p "$state"; chmod 777 "$state"
 . "$root/lab2/tests/e2e/stand.sh"
+# Docker resources: only if this run created them, only those with its token (stand.sh);
+# the temp dir: always.
 cleanup() {
   code=$?
-  if [ "$code" -ne 0 ]; then
-    echo "--- e2e failed (exit $code): last log lines ---"
-    for c in trip planner; do echo "[$c]"; "$DOCKER" logs --tail 25 "$run-$c" 2>&1 || true; done
+  if [ "$STAND_CREATED" = 1 ]; then
+    if [ "$code" -ne 0 ]; then
+      echo "--- e2e failed (exit $code): last log lines ---"
+      for c in trip planner; do echo "[$c]"; "$DOCKER" logs --tail 25 "$run-$c" 2>&1 || true; done
+    fi
+    stand_remove
+    echo "e2e environment removed (containers, network, volume, images of this run)"
   fi
-  stand_remove
   rm -rf "$dir"
-  echo "e2e environment removed (containers, network, volume)"
 }
 # One cleanup, on every way out. A signal ends the script (exit → the EXIT trap): with
 # `trap cleanup INT TERM` POSIX sh runs the handler and then CONTINUES with the next step
@@ -43,7 +47,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "== build images (own Dockerfile per service)"
+stand_preflight
+echo "== build images (own Dockerfile per service, tag :$run)"
 stand_build
 stand_env
 stand_graph

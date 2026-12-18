@@ -174,11 +174,12 @@ def routing_back():
             break
         time.sleep(0.5)
     rec = since_restore()
+    rs, _, _ = ready("planner")
     check("F1 routing вернулся", "POST /v1/plans 200 stop_required без перезапуска planner",
           f"{status} {(body or {}).get('status') if isinstance(body, dict) else body}, через {rec} с после старта routing",
           status == 200 and body.get("status") == "stop_required")
     fact("routing вернулся", "POST /v1/plans", "", "", f"{status} {body.get('status') if isinstance(body, dict) else ''}",
-         "planner /ready 200", f"{rec} с")
+         f"planner /ready {rs}", f"{rec} с")
 
 
 # --- F2 database --------------------------------------------------------------------------------
@@ -350,6 +351,90 @@ def mq_back():
          f"trip /ready {readies['trip']}, planner /ready {readies['planner']} (broker=up)", f"{rec} с")
 
 
+# --- F3b broker lost while planner computes (Codex review of 2ef6924, kept as a test) -------------
+
+def compute_trip():
+    """A second trip of the same driver, active with st-node-170 (the first one is at v2 already)."""
+    s = e.load()
+    tok = e.login()
+    status, _, plan, _ = http("POST", f"{PLANNER}/v1/plans", s["plan_body"], tok, label="plan F3b")
+    st, _, trip, _ = http("POST", f"{TRIP}/v1/trips", {"plan_id": plan["plan_id"], "selected_station_id": "st-node-170"},
+                          tok, label="trip F3b")
+    check("F3b вторая поездка", "план 200, поездка 201 active v1", f"{status}, {st} {trip.get('status')} v{trip.get('route_version')}",
+          status == 200 and st == 201 and trip["status"] == "active")
+    e.save(c_trip=trip["trip_id"], c_offsets={c["station_id"]: c["offset_along_route_m"] for c in plan["candidates"]})
+
+
+def _c_pr(tid):
+    return e.sql("E2E_PLANNER_DB", "SELECT status, attempt FROM plan_requests WHERE trip_id = %s AND route_version = 2", (tid,))
+
+
+def compute_miss():
+    """routing is frozen: the driver passes the station, planner takes StopMissed and hangs in routing."""
+    s = e.load()
+    tok, tid = e.login(), s["c_trip"]
+    st = s["c_offsets"]["st-node-170"]
+    p1 = int(math.floor((st - 300) / 500) * 500)
+    p2 = e.node_after(st + 600)
+    rid = str(uuid.uuid4())
+    t = 10 * 60 + 28
+    e.post_point(tok, tid, e.gps(1, p1, t))
+    e.post_point(tok, tid, e.gps(2, p2, t + 5))
+    status, _, body, _ = http("POST", f"{TRIP}/v1/trips/{tid}/positions", e.gps(3, p2 + 500, t + 8), tok, rid, label="P3 F3b")
+    deadline, pr = time.monotonic() + 15, []
+    while time.monotonic() < deadline:
+        pr = _c_pr(tid)
+        if pr and pr[0][0] == "processing":
+            break
+        time.sleep(0.2)
+    check("F3b planner взял StopMissed v2 и считает (routing заморожен)", "202 replanning v2; plan_requests v2 processing",
+          f"{status} {body.get('status')} v{body.get('route_version')}; {pr}",
+          status == 202 and body["route_version"] == 2 and pr == [("processing", 1)])
+    e.save(c_rid=rid, c_event=body["pending"]["event_id"])
+
+
+def compute_stored():
+    """The broker went down mid-computation, routing is back: the result is stored, PlanReady waits."""
+    s = e.load()
+    tok, tid = e.login(), s["c_trip"]
+    deadline, pr, ob = time.monotonic() + 40, [], []
+    while time.monotonic() < deadline:
+        pr = _c_pr(tid)
+        ob = e.sql("E2E_PLANNER_DB", "SELECT published_at IS NULL, publish_attempts, last_error FROM outbox"
+                                     " WHERE trip_id = %s AND route_version = 2", (tid,))
+        if pr and pr[0][0] == "ready" and ob and ob[0][1] >= 1:
+            break
+        time.sleep(0.5)
+    _, _, waiting, _ = http("GET", f"{TRIP}/v1/trips/{tid}", token=tok, label="trip F3b broker down")
+    rs, checks = wait_broker("planner", "down")
+    e.save(c_ready=f"planner /ready {rs} (broker={checks.get('broker')})")
+    check("F3b расчёт завершён без брокера", "plan_requests v2 ready (1 попытка); PlanReady v2 в outbox planner не "
+          "опубликован, попытки ≥ 1; поездка ждёт (replanning)",
+          f"{pr}; outbox {ob}; GET {waiting['status']} v{waiting['route_version']}",
+          pr == [("ready", 1)] and len(ob) == 1 and ob[0][0] and ob[0][1] >= 1
+          and waiting["status"] == "replanning" and waiting["route_version"] == 2)
+
+
+def compute_back():
+    s = e.load()
+    tok, tid = e.login(), s["c_trip"]
+    body = e.wait_trip(tok, tid, lambda b: b["status"] == "awaiting_selection" and b["route_version"] == 2, timeout=60)
+    rec = since_restore()
+    time.sleep(5)  # a second copy (redelivered StopMissed → PlanReady re-sent) would arrive now
+    snap = e.snapshot(tid)
+    e.show("БД F3b после возврата брокера", snap)
+    apps = [(r[0], r[1]) for r in snap["plan_applications"]]
+    pr = [(r[0], r[1], r[2]) for r in snap["plan_requests"]]
+    pub = [r[0] for r in e.sql("E2E_PLANNER_DB", "SELECT published_at IS NOT NULL FROM outbox WHERE trip_id = %s", (tid,))]
+    check("F3b брокер вернулся: одно применение", "GET awaiting_selection v2; plan_applications [(2, ready)], "
+          "plan_requests [(2, ready, 1)], PlanReady v2 опубликован",
+          f"{body['status']} v{body['route_version']} через {rec} с; {apps}; {pr}; опубликован {pub}",
+          body["status"] == "awaiting_selection" and body["route_version"] == 2
+          and apps == [(2, "ready")] and pr == [(2, "ready", 1)] and pub == [True])
+    fact("брокер остановлен во время расчёта planner", "PlanReady в outbox planner", "", "",
+         f"{body['status']} v2, применений v2: {len(apps)}", s["c_ready"], f"{rec} с")
+
+
 # --- F4 access, identifiers, leaks --------------------------------------------------------------
 
 def access():
@@ -433,15 +518,29 @@ def ids():
 TRACE = re.compile(r"Traceback|File \"/|psycopg|pika\.|postgresql://|amqp://|/usr/local/lib/python|"
                    r"site-packages|\"stack\"|Exception\b", re.I)
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.")
+# "Bearer <credential>" (RFC 6750 b64token). A bare scheme name — the platform's
+# "WWW-Authenticate: Bearer" on 401, or 'Bearer realm="…"' / 'Bearer error="…"' — is not a leak.
+BEARER = re.compile(r"Bearer\s+(?![A-Za-z_]+=)[A-Za-z0-9._~+/-]{8,}=*")
+
+
+def leaked(text: str, secrets) -> list[str]:
+    """What of this run's secrets, JWTs and bearer credentials the text contains."""
+    found = ["secret" for x in secrets if x in text]
+    found += ["jwt"] * len(JWT.findall(text)) + ["bearer"] * len(BEARER.findall(text))
+    return found
 
 
 def leaks():
     secrets = [x for x in (STATE / "secrets.txt").read_text().split() if x]
     rows = [json.loads(x) for x in (STATE / "responses.jsonl").read_text(encoding="utf-8").splitlines()]
     errors = [r for r in rows if r["status"] >= 400]
-    bad_secret = [r["label"] for r in rows if any(x in r["body"] or x in json.dumps(r["headers"]) for x in secrets)]
+    # body AND headers of every answer: secrets of this run, JWTs, bearer credentials (Codex D4:
+    # only known passwords were looked for here, a token in a header or body passed)
+    bad_secret = [f"{r['label']}: {sorted(set(hits))}" for r in rows
+                  if (hits := leaked(r["body"] + "\n" + json.dumps(r["headers"], ensure_ascii=False), secrets))]
     bad_trace = [r["label"] for r in errors if TRACE.search(r["body"])]
-    check("F4 ответы клиенту без секретов", f"0 из {len(rows)} ответов содержат пароли и секреты этого прогона",
+    check("F4 ответы клиенту без секретов", f"0 из {len(rows)} ответов (тело и заголовки) содержат пароли, "
+          "секреты этого прогона, JWT или Bearer-токен",
           f"{len(bad_secret)} {bad_secret[:3]}", not bad_secret)
     check("F4 ошибки без внутренних трассировок", f"0 из {len(errors)} ответов 4xx/5xx со stack trace, адресами БД/брокера",
           f"{len(bad_trace)} {bad_trace[:3]}", not bad_trace and len(errors) >= 20)
@@ -452,7 +551,8 @@ def leaks():
 
 
 STEPS = {f.__name__: f for f in (setup, routing_hang, routing_down, routing_back, db_down, db_frozen, db_back,
-                                 mq_down, mq_logs, mq_back, access, ids, leaks)}
+                                 mq_down, mq_logs, mq_back, compute_trip, compute_miss,
+                                 compute_stored, compute_back, access, ids, leaks)}
 if __name__ == "__main__":
     STEPS[os.environ["E2E_STEP"]]()
     sys.exit(1 if e.FAILED else 0)
