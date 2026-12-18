@@ -722,9 +722,12 @@ def ids():
 TRACE = re.compile(r"Traceback|File \"/|psycopg|pika\.|postgresql://|amqp://|/usr/local/lib/python|"
                    r"site-packages|\"stack\"|Exception\b", re.I)
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.")
-# "Bearer <credential>" (RFC 6750 b64token). A bare scheme name — the platform's
-# "WWW-Authenticate: Bearer" on 401, or 'Bearer realm="…"' / 'Bearer error="…"' — is not a leak.
-BEARER = re.compile(r"Bearer\s+(?![A-Za-z_]+=)[A-Za-z0-9._~+/-]{8,}=*")
+# "Bearer <credential>" (RFC 6750 b64token, the scheme is case-insensitive, RFC 7235). Not a leak:
+# the bare scheme of the platform's "WWW-Authenticate: Bearer" on 401, and challenge parameters
+# 'Bearer realm="…"', 'error="…"', scope, error_description, error_uri. Only these names are
+# excluded: a Base64 credential with "==" padding is still a credential (Codex review of e949eae, D4).
+BEARER = re.compile(r"\bbearer\s+(?!(?:realm|scope|error|error_description|error_uri)\s*=)"
+                    r"[A-Za-z0-9._~+/-]{8,}=*", re.I)
 
 
 def leaked(text: str, secrets) -> list[str]:
@@ -750,7 +753,7 @@ def leaks():
           f"{len(bad_trace)} {bad_trace[:3]}", not bad_trace and len(errors) >= 20)
     for name in ("trip", "planner", "routing", "catalog", "vehicle", "auth", "import"):
         text = (STATE / "logs" / f"{name}.log").read_text(encoding="utf-8", errors="replace")
-        hits = sum(1 for x in secrets if x in text) + len(JWT.findall(text)) + text.count("Bearer ")
+        hits = sum(1 for x in secrets if x in text) + len(JWT.findall(text)) + text.lower().count("bearer")
         check(f"F4 лог {name} без секретов и токенов", "0 паролей, JWT и Bearer", f"{hits}", hits == 0)
 
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Callable
 
@@ -254,7 +255,8 @@ class OutboxRelay:
                               broker is given up by the publisher heartbeat (~20 s)
         3. mark (short tx):   published_at = now() for the sent rows, last_error for the failed
                               one, claim released for the rest — all conditional on
-                              published_at IS NULL
+                              published_at IS NULL AND claim_id = this round's claim (fencing:
+                              a relay whose lease expired cannot touch the newer claim, D6)
 
     Before B7 the publish ran inside one db.run transaction in a DB pool thread: a frozen broker
     kept the transaction "idle in transaction", db.run gave up after 10 s with a false
@@ -263,7 +265,8 @@ class OutboxRelay:
     event_id again when the lease ends: at-least-once, the consumers deduplicate. A broker
     outage leaves the rows in the service's own database, nothing is lost. Table (identical in
     planner_db and trip_db): outbox(event_id, event_type, routing_key, trip_id, route_version,
-    request_id, body jsonb, created_at, published_at, publish_attempts, last_error, claimed_until).
+    request_id, body jsonb, created_at, published_at, publish_attempts, last_error, claimed_until,
+    claim_id).
     """
 
     def __init__(self, db, url: str, *, interval_s: float = 0.5, batch: int = 20, name: str = "relay",
@@ -291,15 +294,18 @@ class OutboxRelay:
         if self.publisher is None:
             self.publisher = Publisher(self.url)
         pub, limit, lease = self.publisher, self.batch, self.lease_s
+        # fencing token of this round: only the holder of the current claim may mark or release
+        # (Codex review of e949eae, D6: an expired claim released the claim that replaced it)
+        claim_id = uuid.uuid4()
 
         def claim(conn):
             return conn.execute(
-                "UPDATE outbox SET claimed_until = now() + make_interval(secs => %s)"
+                "UPDATE outbox SET claimed_until = now() + make_interval(secs => %s), claim_id = %s"
                 " WHERE event_id IN (SELECT event_id FROM outbox WHERE published_at IS NULL"
                 " AND (claimed_until IS NULL OR claimed_until < now())"
                 " ORDER BY created_at, event_id LIMIT %s FOR UPDATE SKIP LOCKED)"
                 " RETURNING event_id, event_type, routing_key, trip_id, route_version, request_id,"
-                " body::text, created_at", (lease, limit)).fetchall()
+                " body::text, created_at", (lease, claim_id, limit)).fetchall()
 
         rows = sorted(self.db.run(claim, timeout_s=5), key=lambda r: (r[7], str(r[0])))
         if not rows:
@@ -323,15 +329,18 @@ class OutboxRelay:
         def mark(conn):
             if sent:
                 conn.execute("UPDATE outbox SET published_at = now(), publish_attempts = publish_attempts + 1,"
-                             " last_error = NULL, claimed_until = NULL"
-                             " WHERE event_id = ANY(%s) AND published_at IS NULL", (sent,))
+                             " last_error = NULL, claimed_until = NULL, claim_id = NULL"
+                             " WHERE event_id = ANY(%s) AND published_at IS NULL AND claim_id = %s",
+                             (sent, claim_id))
             if error:
                 conn.execute("UPDATE outbox SET publish_attempts = publish_attempts + 1, last_error = %s,"
-                             " claimed_until = NULL WHERE event_id = %s AND published_at IS NULL",
-                             (error[1], error[0]))
+                             " claimed_until = NULL, claim_id = NULL"
+                             " WHERE event_id = %s AND published_at IS NULL AND claim_id = %s",
+                             (error[1], error[0], claim_id))
             if rest:
-                conn.execute("UPDATE outbox SET claimed_until = NULL"
-                             " WHERE event_id = ANY(%s) AND published_at IS NULL", (rest,))
+                conn.execute("UPDATE outbox SET claimed_until = NULL, claim_id = NULL"
+                             " WHERE event_id = ANY(%s) AND published_at IS NULL AND claim_id = %s",
+                             (rest, claim_id))
 
         self.db.run(mark, timeout_s=5)
         if error:

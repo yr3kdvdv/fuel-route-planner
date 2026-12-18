@@ -152,10 +152,10 @@ sequenceDiagram
   T->>T: behind_station_ids = станции плана v1 с offset < along_m 201 300
   T->>TDB: BEGIN, route_version 1→2, status=replanning, pending_since=now(), INSERT outbox StopMissed.v1, COMMIT
   T-->>C: 202 status=replanning
-  RT->>TDB: tx claim: UPDATE outbox SET claimed_until=now()+60 с WHERE … FOR UPDATE SKIP LOCKED, COMMIT
+  RT->>TDB: tx claim: UPDATE outbox SET claimed_until=now()+60 с, claim_id=мой WHERE … FOR UPDATE SKIP LOCKED, COMMIT
   RT->>MQ: publish persistent, ждать confirm (транзакции нет; heartbeat 5 с)
   MQ-->>RT: ack (publisher confirm)
-  RT->>TDB: tx mark: UPDATE outbox SET published_at, claimed_until=NULL WHERE published_at IS NULL
+  RT->>TDB: tx mark: UPDATE outbox SET published_at, claimed_until=NULL WHERE published_at IS NULL AND claim_id=мой
   MQ->>P: deliver StopMissed.v1 (manual ack)
   P->>PDB: tx1 INSERT plan_requests (trip_id, 2, 'StopMissed') ON CONFLICT, attempt+1 и lease_until=now()+15 с только при processing и истёкшем lease
   P->>P: расчёт (routing, vehicle, catalog по REST, X-On-Behalf-Of = owner_sub)

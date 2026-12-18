@@ -646,6 +646,8 @@ def test_relay_publishes_outside_any_db_transaction_from_its_own_thread():
     assert "published_at IS NULL" in claim and "claimed_until < now()" in claim
     assert mark.startswith("UPDATE outbox SET published_at = now()") and "claimed_until = NULL" in mark
     assert "published_at IS NULL" in mark  # conditional: a row published by someone else stays as is
+    claim_id = conn.statements[0][1][1]
+    assert "claim_id = %s" in claim and "claim_id = %s" in mark and conn.statements[-1][1][-1] == claim_id
 
 
 def test_relay_failure_releases_the_claim_and_keeps_the_row():
