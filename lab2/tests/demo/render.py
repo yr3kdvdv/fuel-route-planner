@@ -49,20 +49,26 @@ def svg(scheme: dict) -> str:
         parts.append(f'<circle cx="{x}" cy="{y}" r="6" fill="#000"/><text x="{x + 9}" y="{y + 4}" '
                      f'font-size="13" font-weight="bold">{esc(scheme.get(label + "_label", label))}</text>')
     sel, missed = scheme.get("selected"), scheme.get("missed")
-    for s in stations:
+    labels = len(stations) <= 20  # a real route has dozens of stations: colour and tooltip only
+    for i, s in enumerate(sorted(stations, key=lambda s: (-s["lat"], s["id"]))):
         x, y = f(s["lat"], s["lon"])
         st = s.get("status_25_10", "")
         color = COLORS["selected"] if s["id"] == sel else COLORS["candidate"] if st == "candidate" else COLORS["excluded"]
         parts.append(f'<circle cx="{x}" cy="{y}" r="5" fill="{color}"><title>{esc(s["id"])}: {esc(st)}</title></circle>')
-        short = s["id"].replace("st-node-", "").replace("st-way-", "w")
-        mark = " ✕ пропущена" if s["id"] == missed else ""
-        parts.append(f'<text x="{x + 7}" y="{y - 5}" font-size="10" fill="{color}">{esc(short)}{mark}</text>')
-    for g in gps:
+        if labels or s["id"] == missed:
+            short = s["id"].replace("st-node-", "").replace("st-way-", "w")
+            text = f'{short} ✕ пропущена' if s["id"] == missed else f'{short} {st.replace("excluded:", "")}'
+            dx, anchor = (9, "start") if i % 2 == 0 or x < 260 else (-9, "end")  # never clip at the left edge
+            parts.append(f'<text x="{x + dx}" y="{y + 4}" font-size="10" text-anchor="{anchor}" fill="{color}">'
+                         f'{esc(text)}</text>')
+    for k, g in enumerate(gps):
         x, y = f(g["lat"], g["lon"])
         color = COLORS["noise"] if g.get("result") == "noise" else COLORS["gps"]
         parts.append(f'<rect x="{x - 4}" y="{y - 4}" width="8" height="8" fill="{color}" stroke="#fff">'
                      f'<title>GPS seq {g["seq"]}: {esc(g.get("result"))}</title></rect>'
-                     f'<text x="{x - 30}" y="{y + 4}" font-size="10" fill="{color}">P{g["seq"]}</text>')
+                     f'<line x1="{x}" y1="{y}" x2="{x + 160}" y2="{y - 40 + 14 * k}" stroke="{color}" stroke-width="0.5"/>'
+                     f'<text x="{x + 163}" y="{y - 37 + 14 * k}" font-size="10" fill="{color}">'
+                     f'P{g["seq"]}: {esc(g.get("result"))}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -81,6 +87,10 @@ def main(src: str, dst: str) -> None:
               f'<span style="color:{COLORS["gps"]}">■ GPS принята</span> · '
               f'<span style="color:{COLORS["noise"]}">■ GPS шум</span>')
     summ = run.get("summary", {})
+    counts = {}
+    for st in (scheme or {}).get("stations", []):
+        key = "candidate" if st.get("status_25_10") == "candidate" else "excluded"
+        counts[key] = counts.get(key, 0) + 1
     doc = f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><title>{esc(run.get("title", "Fuel Route Planner · демо"))}</title>
 <style>body{{font:14px/1.45 system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#202124}}
@@ -90,10 +100,11 @@ tr.fail td{{background:#fce8e6}}.cap{{background:#fff4e5;border:1px solid #f0c36
 <p class="cap"><b>Статический снимок одного прогона</b>, а не живая карта. Ревизия <code>{esc(rev.get("sha", "?"))}</code>
 (ветка {esc(rev.get("branch", "?"))}, изменённых отслеживаемых файлов при запуске: {esc(rev.get("dirty_tracked_files", "?"))}),
 начало {esc(run.get("started_at", "?"))}. {esc(run.get("kind", ""))}.
-{esc((scheme or {}).get("note", ""))}. Идентификаторы поездки и плана обезличены, токенов нет.</p>
+{esc((scheme or {}).get("note", ""))}. Идентификаторы поездки и плана обезличены, токенов нет.
+HTML построен lab2/tests/demo/render.py из JSON рядом с ним.</p>
 <p>Итог: {esc(summ.get("passed"))} PASS, FAIL: {esc(summ.get("failed"))}</p>
 {svg(scheme) if scheme else ""}
-<p>{legend}</p>
+<p>{legend}. Статус станций — план 25 л, лимит объезда 10 мин: кандидатов {counts.get("candidate", 0)}, исключено {counts.get("excluded", 0)} (причина — в подсказке и подписи).</p>
 <p><b>Пример для водителя:</b> {esc(run.get("driver_example", "—"))}</p>
 <h2>Шаги: вход, ожидание, факт</h2>
 <table><tr><th>id</th><th></th><th>шаг</th><th>вход</th><th>ожидание</th><th>факт</th></tr>{rows}</table>
