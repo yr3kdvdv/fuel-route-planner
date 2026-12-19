@@ -1,0 +1,777 @@
+{
+ "kind": "fixed-data demo (synthetic road and stations)",
+ "revision": {
+  "sha": "1db131e1544a97a3bb998cfa40cefd8327240bb1",
+  "branch": "HEAD",
+  "dirty_tracked_files": 0
+ },
+ "started_at": "2026-12-19T20:28:14+0200",
+ "gateway": "http://127.0.0.1:8090",
+ "services": [
+  {
+   "name": "import",
+   "port": 8001,
+   "data": "import_db",
+   "api": "POST /v1/imports, GET /v1/imports/{id}"
+  },
+  {
+   "name": "catalog",
+   "port": 8002,
+   "data": "catalog_db (PostGIS)",
+   "api": "GET /v1/stations, GET /v1/stations/{id}"
+  },
+  {
+   "name": "routing",
+   "port": 8003,
+   "data": "нет (граф в движке)",
+   "api": "только внутренние /internal/v1/routes, /detours"
+  },
+  {
+   "name": "vehicle",
+   "port": 8004,
+   "data": "vehicle_db",
+   "api": "GET /v1/vehicle-models, POST/GET/PATCH /v1/vehicles, POST /v1/range"
+  },
+  {
+   "name": "planner",
+   "port": 8005,
+   "data": "planner_db",
+   "api": "POST /v1/plans, GET /v1/plans/{id}"
+  },
+  {
+   "name": "trip",
+   "port": 8006,
+   "data": "trip_db",
+   "api": "POST /v1/trips, PUT …/selected-stop, POST …/positions, POST …/replan, GET /v1/trips/{id}"
+  }
+ ],
+ "processes": {
+  "compose_ps": {
+   "auth": "running/healthy",
+   "catalog": "running/healthy",
+   "gateway": "running/healthy",
+   "import": "running/healthy",
+   "planner": "running/healthy",
+   "postgres": "running/healthy",
+   "rabbitmq": "running/healthy",
+   "routing": "running/healthy",
+   "trip": "running/healthy",
+   "vehicle": "running/healthy"
+  },
+  "ready": {
+   "import": "200 {\"database\": \"up\"}",
+   "catalog": "200 {\"database\": \"up\"}",
+   "routing": "200 {\"fixture\": \"up\"}",
+   "vehicle": "200 {\"database\": \"up\"}",
+   "planner": "200 {\"broker\": \"up\", \"database\": \"up\"}",
+   "trip": "200 {\"broker\": \"up\", \"database\": \"up\"}"
+  }
+ },
+ "timings_s": {
+  "plan_50l_10": 0.125,
+  "plan_25l_10": 0.049,
+  "plan_25l_13": 0.048,
+  "replan_to_screen": 0.33,
+  "restart": 8.4
+ },
+ "failure_log": [
+  {
+   "timestamp": "2026-12-19T18:28:36+00:00",
+   "service": "gateway",
+   "level": "error",
+   "message": "request",
+   "path": "/v1/plans",
+   "status": 502
+  },
+  {
+   "timestamp": "2026-12-19T18:28:36.589Z",
+   "service": "planner",
+   "level": "error",
+   "message": "routing_error",
+   "code": "routing_error"
+  },
+  {
+   "timestamp": "2026-12-19T18:28:36.589Z",
+   "service": "planner",
+   "level": "info",
+   "message": "request",
+   "path": "/v1/plans",
+   "status": 502
+  }
+ ],
+ "driver_example": "«Выберите АЗС»: Учебная АЗС 200a — 28.5 км, +4 мин, останется ≈11.0 л, приезд 10:59, открыто до 22:00. Достижима: до станции 28.5 км по дорогам, при прибытии ≈11.0 л (запас 6.0 л сверх резерва 5 л), объезд 4 мин из 10, открыта в 10:59 по местному времени, после полной заправки до финиша хватит.",
+ "request_chain_p3": [
+  {
+   "timestamp": "2026-12-19T18:28:16+00:00",
+   "service": "gateway",
+   "level": "info",
+   "message": "request",
+   "path": "/v1/trips/id:b134577a/positions",
+   "status": 202
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.769Z",
+   "service": "trip",
+   "level": "info",
+   "message": "stop_missed trigger=stop_missed missed=st-node-170 behind=4",
+   "code": "stop_missed",
+   "route_version": 2
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.769Z",
+   "service": "trip",
+   "level": "info",
+   "message": "request",
+   "status": 202,
+   "path": "/v1/trips/id:b134577a/positions"
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.773Z",
+   "service": "trip",
+   "level": "info",
+   "message": "event_published StopMissed.v1",
+   "route_version": 2
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.774Z",
+   "service": "planner",
+   "level": "info",
+   "message": "replan_started attempt=1 trigger=stop_missed missed=st-node-170",
+   "code": "replan_started",
+   "route_version": 2
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.802Z",
+   "service": "planner",
+   "level": "info",
+   "message": "plan_created plan_id=id:9895fc53 status=stop_required candidates=7 excluded=4 unchecked=0 completeness=complete",
+   "code": "stop_required"
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.805Z",
+   "service": "planner",
+   "level": "info",
+   "message": "replan_stored plan_id=id:9895fc53 status=stop_required attempt=1",
+   "code": "stop_required",
+   "route_version": 2
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.808Z",
+   "service": "planner",
+   "level": "info",
+   "message": "event_published PlanReady.v1",
+   "route_version": 2
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.812Z",
+   "service": "trip",
+   "level": "info",
+   "message": "plan_ready_applied status=ready plan_id=id:9895fc53 attempt=1",
+   "code": "applied",
+   "route_version": 2
+  }
+ ],
+ "scheme": {
+  "note": "Учебная дорога и станции синтетические (planner-stations.json), не реальные дороги",
+  "origin": {
+   "lat": 47.1585,
+   "lon": 27.6014
+  },
+  "destination": {
+   "lat": 43.765,
+   "lon": 25.898624
+  },
+  "road": [
+   [
+    47.1585,
+    27.6014
+   ],
+   [
+    47.0739826,
+    27.5562368
+   ],
+   [
+    46.9894476,
+    27.5112166
+   ],
+   [
+    46.9048949,
+    27.4663387
+   ],
+   [
+    46.8203248,
+    27.421602
+   ],
+   [
+    46.7357373,
+    27.377006
+   ],
+   [
+    46.6511326,
+    27.3325496
+   ],
+   [
+    46.5665106,
+    27.2882321
+   ],
+   [
+    46.4818716,
+    27.2440527
+   ],
+   [
+    46.3972157,
+    27.2000105
+   ],
+   [
+    46.3125429,
+    27.1561048
+   ],
+   [
+    46.2278533,
+    27.1123347
+   ],
+   [
+    46.1431471,
+    27.0686995
+   ],
+   [
+    46.0584243,
+    27.0251984
+   ],
+   [
+    45.9736851,
+    26.9818306
+   ],
+   [
+    45.8889296,
+    26.9385954
+   ],
+   [
+    45.8041577,
+    26.8954918
+   ],
+   [
+    45.7193698,
+    26.8525193
+   ],
+   [
+    45.6345657,
+    26.809677
+   ],
+   [
+    45.5497457,
+    26.7669642
+   ],
+   [
+    45.4649098,
+    26.7243801
+   ],
+   [
+    45.3800582,
+    26.681924
+   ],
+   [
+    45.2951909,
+    26.6395952
+   ],
+   [
+    45.2103079,
+    26.5973929
+   ],
+   [
+    45.1254095,
+    26.5553163
+   ],
+   [
+    45.0404957,
+    26.5133648
+   ],
+   [
+    44.9555666,
+    26.4715377
+   ],
+   [
+    44.8706222,
+    26.4298342
+   ],
+   [
+    44.7856627,
+    26.3882537
+   ],
+   [
+    44.7006882,
+    26.3467953
+   ],
+   [
+    44.6156987,
+    26.3054585
+   ],
+   [
+    44.5306944,
+    26.2642426
+   ],
+   [
+    44.4456752,
+    26.2231467
+   ],
+   [
+    44.3606414,
+    26.1821704
+   ],
+   [
+    44.275593,
+    26.1413128
+   ],
+   [
+    44.19053,
+    26.1005733
+   ],
+   [
+    44.1054526,
+    26.0599512
+   ],
+   [
+    44.0203609,
+    26.019446
+   ],
+   [
+    43.9352549,
+    25.9790568
+   ],
+   [
+    43.8501347,
+    25.9387831
+   ],
+   [
+    43.7650004,
+    25.8986242
+   ]
+  ],
+  "stations": [
+   {
+    "id": "st-node-170",
+    "lat": 45.719603,
+    "lon": 26.855369,
+    "offset_m": 169910,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-2001",
+    "lat": 45.465389,
+    "lon": 26.726251,
+    "offset_m": 199907,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-2002",
+    "lat": 45.466158,
+    "lon": 26.723239,
+    "offset_m": 199904,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-230",
+    "lat": 45.210388,
+    "lon": 26.600813,
+    "offset_m": 229904,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-2857",
+    "lat": 44.737156,
+    "lon": 26.368591,
+    "offset_m": 285594,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-240",
+    "lat": 45.12557,
+    "lon": 26.562146,
+    "offset_m": 239806,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-260",
+    "lat": 44.955339,
+    "lon": 26.476135,
+    "offset_m": 259900,
+    "status_25_10": "candidate",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-100",
+    "lat": 46.31216,
+    "lon": 27.161437,
+    "offset_m": 99912,
+    "status_25_10": "excluded:fuel_type_mismatch",
+    "status_25_13": "excluded"
+   },
+   {
+    "id": "st-node-120",
+    "lat": 46.161746,
+    "lon": 27.080336,
+    "offset_m": 117761,
+    "status_25_10": "excluded:detour_exceeds_limit",
+    "status_25_13": "candidate"
+   },
+   {
+    "id": "st-node-150",
+    "lat": 45.887931,
+    "lon": 26.946312,
+    "offset_m": 149914,
+    "status_25_10": "excluded:closed_at_arrival",
+    "status_25_13": "excluded"
+   },
+   {
+    "id": "st-node-999",
+    "lat": 45.633028,
+    "lon": 26.81572,
+    "offset_m": 180012,
+    "status_25_10": "excluded:below_reserve_at_arrival",
+    "status_25_13": "excluded"
+   },
+   {
+    "id": "st-node-210",
+    "lat": 45.379984,
+    "lon": 26.685957,
+    "offset_m": 209907,
+    "status_25_10": "excluded:closed_at_arrival",
+    "status_25_13": "excluded"
+   },
+   {
+    "id": "st-node-2858",
+    "lat": 44.736306,
+    "lon": 26.368176,
+    "offset_m": 285694,
+    "status_25_10": "excluded:below_reserve_at_arrival",
+    "status_25_13": "excluded"
+   },
+   {
+    "id": "st-node-330",
+    "lat": 44.360262,
+    "lon": 26.187308,
+    "offset_m": 329884,
+    "status_25_10": "excluded:below_reserve_at_arrival",
+    "status_25_13": "excluded"
+   }
+  ],
+  "selected": "st-node-170",
+  "missed": "st-node-170",
+  "gps": [
+   {
+    "seq": 1,
+    "label": "P1",
+    "lat": 45.723548,
+    "lon": 26.8549069,
+    "result": "accepted"
+   },
+   {
+    "seq": 2,
+    "label": "P1′",
+    "lat": 45.7048044,
+    "lon": 26.8533453,
+    "result": "noise"
+   },
+   {
+    "seq": 3,
+    "label": "P2",
+    "lat": 45.7108286,
+    "lon": 26.8484713,
+    "result": "accepted"
+   },
+   {
+    "seq": 4,
+    "label": "P3",
+    "lat": 45.7065887,
+    "lon": 26.8463267,
+    "result": "accepted"
+   }
+  ],
+  "replan_candidates": [
+   "st-node-2001",
+   "st-node-2002",
+   "st-node-210",
+   "st-node-230",
+   "st-node-2857",
+   "st-node-240",
+   "st-node-260"
+  ],
+  "plans": {
+   "50l_10": {
+    "status": "reachable_without_stop",
+    "candidates": [
+     "st-node-170",
+     "st-node-2001",
+     "st-node-2002",
+     "st-node-230",
+     "st-node-2857",
+     "st-node-2858",
+     "st-node-330",
+     "st-node-240",
+     "st-node-260"
+    ],
+    "range": "≈643 км"
+   },
+   "25l_10": {
+    "status": "stop_required",
+    "candidates": [
+     "st-node-170",
+     "st-node-2001",
+     "st-node-2002",
+     "st-node-230",
+     "st-node-2857",
+     "st-node-240",
+     "st-node-260"
+    ],
+    "range": "≈286 км"
+   },
+   "25l_13": {
+    "status": "stop_required",
+    "candidates": [
+     "st-node-170",
+     "st-node-2001",
+     "st-node-2002",
+     "st-node-230",
+     "st-node-2857",
+     "st-node-240",
+     "st-node-260",
+     "st-node-120"
+    ],
+    "range": "≈286 км"
+   }
+  }
+ },
+ "ids": {
+  "trip": "trip:b134577a",
+  "plan_25": "plan:e3dd1178",
+  "vehicle": "vehicle:96331ca0"
+ },
+ "steps": [
+  {
+   "id": "S0",
+   "title": "шесть сервисов запущены отдельно и готовы",
+   "input": "compose ps; GET /ready внутри каждого контейнера",
+   "expected": "6 × running/healthy, /ready 200",
+   "actual": "import:running/healthy 200; catalog:running/healthy 200; routing:running/healthy 200; vehicle:running/healthy 200; planner:running/healthy 200; trip:running/healthy 200",
+   "ok": true
+  },
+  {
+   "id": "C1",
+   "title": "загрузка учебного каталога",
+   "input": "14 станций planner-stations.json, токен svc:import",
+   "expected": "200, created+unchanged = 14",
+   "actual": "200 {'created': 14, 'updated': 0, 'unchanged': 0, 'deleted': 0}",
+   "ok": true
+  },
+  {
+   "id": "A1",
+   "title": "запрос без токена",
+   "input": "GET /v1/trips/{случайный id} без Authorization",
+   "expected": "401 token_missing",
+   "actual": "401 token_missing",
+   "ok": true
+  },
+  {
+   "id": "V1",
+   "title": "профиль водителя A",
+   "input": "POST /v1/vehicles бензин, 50 л, 7 л/100 км",
+   "expected": "201 source=manual",
+   "actual": "201 source=manual",
+   "ok": true
+  },
+  {
+   "id": "V2",
+   "title": "запас хода 50 и 25 л",
+   "input": "POST /v1/range, резерв 5 л, расход 7",
+   "expected": "642 857.14 м (≈643 км) и 285 714.29 м (≈286 км)",
+   "actual": "642857.14 м ≈643 км; 285714.29 м ≈286 км",
+   "ok": true
+  },
+  {
+   "id": "V3",
+   "title": "граница резерва при 25 л",
+   "input": "distances_m 285 700 и 285 800",
+   "expected": "5.001 л — достижима; 4.994 л — нет (на экране обе ≈5.0 л)",
+   "actual": "5.001 л True; 4.994 л False",
+   "ok": true
+  },
+  {
+   "id": "P1",
+   "title": "полный бак 50 л",
+   "input": "Яссы → финиш учебной дороги 400 км, резерв 5 л, лимит 10 мин",
+   "expected": "reachable_without_stop, 22 л на финише, станции для просмотра",
+   "actual": "reachable_without_stop, 22.0 л на финише, 9 АЗС; «Доедете без заправки. АЗС по пути показаны для просмотра.»",
+   "ok": true
+  },
+  {
+   "id": "P2",
+   "title": "половина бака 25 л",
+   "input": "тот же путь, 25 л, лимит 10 мин",
+   "expected": "stop_required, несколько АЗС, первая st-node-170 (170.0 км, +4 мин, ≈13.1 л)",
+   "actual": "stop_required, 7 АЗС ['st-node-170', 'st-node-2001', 'st-node-2002', 'st-node-230', 'st-node-2857', 'st-node-240', 'st-node-260']; первая st-node-170: {'distance': '170.0 км', 'fuel_at_arrival': '≈13.1 л', 'detour': '+4 мин', 'arrival_local': '10:09', 'hours': 'круглосуточно'}",
+   "ok": true
+  },
+  {
+   "id": "P3",
+   "title": "лимит объезда 10 → 13 мин",
+   "input": "25 л; st-node-120 в 150 м от трассы, заезд через развязку",
+   "expected": "10 мин: detour_exceeds_limit (780 с); 13 мин: кандидат последним",
+   "actual": "10: ['detour_exceeds_limit'] 780.0 с, 150 м от линии; 13: rank 8 из 8, +13 мин",
+   "ok": true
+  },
+  {
+   "id": "P4",
+   "title": "граница резерва в плане",
+   "input": "25 л: АЗС на 285.7 и 285.8 км",
+   "expected": "2857 кандидат 5.001 л; 2858 исключена 4.994 л",
+   "actual": "2857: 5.001 л; 2858: ['below_reserve_at_arrival'] «Исключена: при прибытии останется 4.994 л, это меньше резерва 5 л (точное сравнение до округления); на экране ≈5.0 л и запас ≈286 км.»",
+   "ok": true
+  },
+  {
+   "id": "P5",
+   "title": "топливо, часы, неизвестный график",
+   "input": "25 л, выезд вт 08:00 по Бухаресту",
+   "expected": "100 fuel_type_mismatch; 150 и 210 closed_at_arrival; 230, 240 hours_unknown (допущены)",
+   "actual": "исключены {'st-node-100': ['fuel_type_mismatch'], 'st-node-120': ['detour_exceeds_limit'], 'st-node-150': ['closed_at_arrival'], 'st-node-999': ['below_reserve_at_arrival'], 'st-node-210': ['closed_at_arrival'], 'st-node-2858': ['below_reserve_at_arrival'], 'st-node-330': ['below_reserve_at_arrival']}; предупреждения {'st-node-230': ['hours_unknown'], 'st-node-240': ['hours_unknown']}",
+   "ok": true
+  },
+  {
+   "id": "A2",
+   "title": "второй водитель читает чужой план",
+   "input": "GET /v1/plans/{план A} и /v1/plans/{несуществующий} токеном B",
+   "expected": "оба 404 plan_not_found, тела равны без request_id и instance (instance — запрошенный путь)",
+   "actual": "404 plan_not_found; 404 plan_not_found; равны: True",
+   "ok": true
+  },
+  {
+   "id": "T1",
+   "title": "выбор st-node-170",
+   "input": "POST /v1/trips {plan 25 л, st-node-170}",
+   "expected": "201 active v1 «В пути»",
+   "actual": "201 active v1 «В пути»",
+   "ok": true
+  },
+  {
+   "id": "A3",
+   "title": "чужая поездка",
+   "input": "GET /v1/trips/{поездка A} токеном B; несуществующая токеном A",
+   "expected": "оба 404 trip_not_found, тела равны без request_id и instance",
+   "actual": "404 trip_not_found; 404 trip_not_found; равны: True",
+   "ok": true
+  },
+  {
+   "id": "G1",
+   "title": "P1 до съезда, P1' шум (точность 85 м), P2 после съезда",
+   "input": "along 169500, 171500 (600 м в сторону), 171000 м; станция на 169910 м",
+   "expected": "accepted 0; noise 0; accepted 1",
+   "actual": "[(200, 'accepted', 0, 'active'), (200, 'noise', 0, 'active'), (200, 'accepted', 1, 'active')]",
+   "ok": true
+  },
+  {
+   "id": "G2",
+   "title": "P3 → пропуск st-node-170",
+   "input": "along 171500 м (вторая точка дальше станции + 500 м)",
+   "expected": "202 replanning v2, StopMissed в outbox",
+   "actual": "202 replanning v2 пропущена st-node-170",
+   "ok": true
+  },
+  {
+   "id": "G3",
+   "title": "повтор точки P3 (тот же seq 4)",
+   "input": "клиент повторил запрос после обрыва связи",
+   "expected": "тот же код 202, position_result=duplicate, версия не растёт",
+   "actual": "202 duplicate v2",
+   "ok": true
+  },
+  {
+   "id": "G4",
+   "title": "актуальный план после пересчёта",
+   "input": "GET /v1/trips/{id} (опрос клиента)",
+   "expected": "awaiting_selection v2 «Выберите АЗС», новые варианты от текущей позиции",
+   "actual": "awaiting_selection v2 «Выберите АЗС» за 0.33 с; ['st-node-2001', 'st-node-2002', 'st-node-210', 'st-node-230', 'st-node-2857', 'st-node-240', 'st-node-260']",
+   "ok": true
+  },
+  {
+   "id": "L1",
+   "title": "одна цепочка по request_id P3",
+   "input": "docker compose logs gateway trip planner | request_id",
+   "expected": "шлюз → trip (StopMissed) → planner (пересчёт) → trip (PlanReady)",
+   "actual": "9 строк, сервисы ['gateway', 'planner', 'trip']",
+   "ok": true
+  },
+  {
+   "id": "E0",
+   "title": "отрицательный контроль: событие не доставлено",
+   "input": "тот же StopMissed v2 на ключ без очереди demo.unbound.v1",
+   "expected": "routed=false; обработки нет — проверка E1 на таком входе не прошла бы",
+   "actual": "routed=False; duplicate_stop_missed 0→0, PlanReady переотправлен False, duplicate_plan_ready 0→0; plan_requests [['2', 'ready', '1']], planner outbox 1, plan_applications [['2', 'ready']], API прежний True",
+   "ok": true
+  },
+  {
+   "id": "E1a",
+   "title": "контроль: доставлено, но ещё не обработано (planner на паузе)",
+   "input": "тот же event_id 1d40f6f4… на trip.stop_missed.v1",
+   "expected": "routed=true, обработок 0 — сохранённое состояние ещё не успех",
+   "actual": "routed=True; duplicate_stop_missed 0→0, PlanReady переотправлен False, duplicate_plan_ready 0→0; plan_requests [['2', 'ready', '1']], planner outbox 1, plan_applications [['2', 'ready']], API прежний True",
+   "ok": true
+  },
+  {
+   "id": "E1",
+   "title": "повторная доставка StopMissed v2 обработана один раз",
+   "input": "planner снят с паузы",
+   "expected": "planner: duplicate_stop_missed по этому event_id +1 и повторная отправка того же PlanReady; trip: duplicate_plan_ready +1; по-прежнему 1 запрос v2 attempt 1, 1 PlanReady, 1 применение; ответ API прежний",
+   "actual": "duplicate_stop_missed 0→1, PlanReady переотправлен True, duplicate_plan_ready 0→1; plan_requests [['2', 'ready', '1']], planner outbox 1, plan_applications [['2', 'ready']], API прежний True",
+   "ok": true
+  },
+  {
+   "id": "H1",
+   "title": "профиль, каталог и поездка после перезапуска",
+   "input": "compose down (без -v) и up --wait",
+   "expected": "те же ответы: профиль, АЗС в 50 км, поездка v2",
+   "actual": "down rc=0, up rc=0 за 8.4 с; совпадает {'vehicle': True, 'stations': True, 'trip': True}; АЗС 6",
+   "ok": true
+  },
+  {
+   "id": "F1",
+   "title": "planner без routing",
+   "input": "POST /v1/plans при остановленном routing",
+   "expected": "502 routing_error за < 8 с, request_id в ответе, без stack trace и адресов",
+   "actual": "502 routing_error за 0.061 с, «Сервис маршрутов недоступен или ответил ошибкой. Не удалось рассчитать маршрут.», request_id совпал: True",
+   "ok": true
+  },
+  {
+   "id": "F2",
+   "title": "независимость: поиск АЗС и поездка без routing",
+   "input": "GET /v1/stations (радиус); GET /v1/trips/{id}",
+   "expected": "200 и 200",
+   "actual": "200 (6 АЗС); 200 awaiting_selection",
+   "ok": true
+  },
+  {
+   "id": "F3",
+   "title": "поиск отказа по request_id",
+   "input": "compose logs gateway planner | request_id",
+   "expected": "строки шлюза и planner с кодом routing_error",
+   "actual": "3 строк: [('gateway', 502), ('planner', 'routing_error'), ('planner', 502)]; planner /ready 200",
+   "ok": true
+  },
+  {
+   "id": "F4",
+   "title": "routing снова запущен",
+   "input": "compose start routing; POST /v1/plans",
+   "expected": "200 без перезапуска planner",
+   "actual": "200",
+   "ok": true
+  }
+ ],
+ "summary": {
+  "passed": 27,
+  "failed": []
+ }
+}

@@ -1,0 +1,36 @@
+# make demo-osrm (B8, #9): override of lab2/compose.yaml for a run on REAL data, without the
+# public OSRM server and without downloading anything during the run:
+#   osrm       osrm-routed on a graph prepared beforehand (OSRM_DATA_DIR/OSRM_GRAPH, outside Git,
+#              lab2/docs/routing-graph.md); routing switches from the fixed graph to it
+#   osm-files  a static file server inside the compose network with the regional .osm.pbf
+#              (OSM_DIR/romania.osm.pbf, outside Git); import downloads it from here
+# Use: docker compose -f lab2/compose.yaml -f lab2/tests/demo/compose-osrm.yaml … (osrm.sh does it).
+services:
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v26.4.0@sha256:d01fa0c7b74cea5ef89565222840e66c7359e0db1d8a2ff59eb62dec1dc6858e
+    command: ["osrm-routed", "--algorithm", "mld", "/data/${OSRM_GRAPH:-iasi-bucuresti.osrm}"]
+    volumes:
+      - ${OSRM_DATA_DIR:?set OSRM_DATA_DIR to the prepared graph folder}:/data:ro
+    cpus: 1.0
+    mem_limit: 1g
+
+  osm-files:
+    image: frp/routing:dev
+    command: ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0", "--directory", "/osm"]
+    volumes:
+      - ${OSM_DIR:?set OSM_DIR to the folder with romania.osm.pbf}/romania.osm.pbf:/osm/romania/romania-latest.osm.pbf:ro
+    cpus: 0.5
+    mem_limit: 128m
+
+  routing:
+    environment:
+      ROUTING_ENGINE: osrm
+      OSRM_URL: http://osrm:5000
+    depends_on:
+      osrm: { condition: service_started }
+
+  import:
+    environment:
+      IMPORT_SOURCE_BASE: http://osm-files:8000/
+    depends_on:
+      osm-files: { condition: service_started }

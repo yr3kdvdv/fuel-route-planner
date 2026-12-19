@@ -77,3 +77,30 @@ OSRM_DATA_DIR="$G/graph" make routing-osrm
 | OSRM снова запущен | `/ready` 200 без перезапуска routing | 200 `{"osrm":"up"}`, маршрут снова 4 574.8 с |
 
 Ограничения. Пример «рядом по прямой, далеко по дороге» на реальном графе найден в черте Ясс (до АЗС 3.8 км от старта), а не на загородной развязке. Почему OSRM добавляет 126.5 с (разделительная полоса, запрет поворота или односторонняя улица), по карте не проверялось. Различие небольшое: 2.1 мин. Среди 81 АЗС прямоугольника пример с большим объездом у станции ближе 300 м к линии на трёх проверенных поездках не найден. Случай «станция в 150 м от трассы, объезд 21 мин» показан только на синтетическом графе `make test`. Отказ `NoRoute` при связной точке (разорванная сеть) на реальном графе не воспроизведён: все проверенные точки внутри прямоугольника связаны; на фикстуре он есть (`st-island-demo`).
+
+## Граф Яссы–Бухарест для `make demo-osrm` (B8, #9, факт 19.12.2026)
+
+Граф уезда (`26.50,46.60,28.20,47.65`, ≈130 × 115 км) не вмещает маршрут длиннее 286 км. Для реального маршрута из Ясс длиннее 286 и короче 642 км вырезана полоса до Бухареста. Подготовка — один раз, с сетью; сам прогон `make demo-osrm` сеть не использует.
+
+| Что | Значение |
+|---|---|
+| Источник | Geofabrik `romania-latest.osm.pbf`, скачан 19.12.2026: 335 935 165 байт, MD5 `94c40c416c985f906054faf0a48dbecf` = опубликованный `.md5`, SHA-256 `77b99cc8fde88d542afac8f94ae8dbc3899681afcb5a6260fdd72680f9c8ad2d`, `osmosis_replication_timestamp=2026-12-18T21:21:19Z` |
+| Вырезка | osmium-tool 1.15.0, `extract -b 25.70,44.20,28.30,47.70 -s complete_ways` → `iasi-bucuresti.osm.pbf`, 108 964 810 байт, SHA-256 `14aef3546804e7724307433a7ffcf8bdc37e94c7dddb0d33513d06cd6a323e2f`, 13 163 805 узлов, 1 656 755 линий |
+| Движок и профиль | тот же образ OSRM `v26.4.0@sha256:d01fa0c7…`, `/opt/car.lua`, MLD |
+| Пик памяти и время (Mac mini M4, Docker 10.7 ГиБ) | extract 1 562 140 672 байт ≈ 1.45 ГиБ, 9.4 с; partition 557 535 232 байт, 2.1 с; customize 413 306 880 байт, 0.8 с |
+| Размер | 468 МБ в `~/frp-osrm/graph` (с вырезкой) |
+| Работа | `osrm-routed` 251.7 МиБ из лимита 1 ГиБ, routing 123.5 МиБ, import 85.5 МиБ после прогона (`docker stats`) |
+
+```sh
+G=~/frp-osrm   # выгрузка в $G/osm/romania.osm.pbf — как в «Командах подготовки» выше
+docker run --rm -v "$G/osm:/in:ro" -v "$G/graph:/out" python:3.12-slim-bookworm sh -c '
+  apt-get update -qq && apt-get install -y -qq osmium-tool >/dev/null &&
+  osmium extract --overwrite -b 25.70,44.20,28.30,47.70 -s complete_ways -o /out/iasi-bucuresti.osm.pbf /in/romania.osm.pbf'
+OSRM=ghcr.io/project-osrm/osrm-backend:v26.4.0
+for step in "osrm-extract -p /opt/car.lua /data/iasi-bucuresti.osm.pbf" "osrm-partition /data/iasi-bucuresti.osrm" "osrm-customize /data/iasi-bucuresti.osrm"; do
+  docker run --rm -v "$G/graph:/data" $OSRM sh -c "$step && cat /sys/fs/cgroup/memory.peak"
+done
+make demo-osrm   # по умолчанию OSRM_DATA_DIR=~/frp-osrm/graph, OSRM_GRAPH=iasi-bucuresti.osrm, OSM_DIR=~/frp-osrm/osm
+```
+
+Результат прогона — [lab2/README.md](../README.md#8-результаты-экспериментов), раздел «Реальный маршрут». `make routing-osrm` по-прежнему рассчитан на граф уезда `iasi.osrm`; на графе полосы его не запускали.

@@ -72,7 +72,7 @@ sh lab2/tests/planner/e2e.sh   # шесть отдельных контейне�
 
 Отдельный запуск образа: `docker build -f lab2/services/planner/Dockerfile -t frp/planner:dev lab2`, затем `docker run` с переменными из таблицы (пример — [e2e.sh](../../tests/planner/e2e.sh)). Миграции: `python -m frp_platform.migrate migrations`.
 
-**В compose planner пока не добавлен**, как и routing: routing в compose требует граф вне Git (открытое решение B8). Сквозная проверка — `e2e.sh`.
+С B8 (#9) planner входит в `lab2/compose.yaml` (`planner-migrate` + `planner`, порт 8005 только во внутренней сети) и в шлюз: `POST /v1/plans`, `GET /v1/plans/{id}`. routing в compose работает на фиксированном демо-графе, реальный OSRM подключается `make demo-osrm`. Сквозные проверки — `e2e.sh`, `make e2e`, `make demo`.
 
 ## Пересчёт после пропуска (B6, #7)
 
