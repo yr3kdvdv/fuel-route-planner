@@ -1,5 +1,5 @@
 name: Lab2 platform (B1, B2 catalog + import)
-# Same commands as on the Mac: make doctor / test / contracts / up / smoke / clean.
+# Same commands as on the Mac: make doctor / test / contracts / e2e / faults / up / smoke / demo / clean.
 # Differences from the local run: GitHub runner is linux/amd64 (the Mac is arm64), images are
 # pulled cold, Docker has the runner's limits, secrets are generated per run by `make env`.
 on:
@@ -32,9 +32,11 @@ jobs:
         run: make env && make up
       - name: smoke (gateway, access, isolation, DB and auth outage)
         run: make smoke
+      - name: demo (B8 fixed-data defence story on its own compose project frpdemo, port 8090)
+        run: make demo
       - name: service logs on failure (no secrets are logged)
         if: failure()
         run: make logs
       - name: clean
         if: always()
-        run: make clean
+        run: make clean && make demo-down

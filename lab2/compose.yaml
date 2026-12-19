@@ -1,7 +1,10 @@
-# Fuel Route Planner · local platform (B1, Issue #2).
-# Run from the repository root through the Makefile: make doctor / up / smoke / down.
+# Fuel Route Planner · local platform (B1, Issue #2; all six services since B8, Issue #9).
+# Run from the repository root through the Makefile: make doctor / up / smoke / demo / down.
 # Only the gateway is published on the host (127.0.0.1:8080). Everything else lives in
 # the internal network; RabbitMQ UI is bound to 127.0.0.1 for local debugging only.
+# Six business services: import 8001, catalog 8002, routing 8003, vehicle 8004, planner 8005,
+# trip 8006 (container ports, not published). routing runs on the fixed demo graph by default;
+# lab2/tests/demo/compose.osrm.yaml switches it to a real local OSRM (make demo-osrm).
 name: frp
 
 x-svc-env: &svc-env
@@ -49,7 +52,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run make env}
       RABBITMQ_DEFAULT_VHOST: frp
     ports:
-      - "127.0.0.1:15672:15672"
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
     volumes:
       - rabbitdata:/var/lib/rabbitmq
     healthcheck:
@@ -69,9 +72,10 @@ services:
       <<: *svc-env
       SERVICE_NAME: auth
       AUTH_TEST_USERS: ${AUTH_TEST_USERS:?run make env}
-      # svc:import gets its secret from its own variable: the import container receives
-      # only IMPORT_CLIENT_SECRET, never the secrets of the other services.
-      AUTH_SERVICE_CLIENTS: ${AUTH_SERVICE_CLIENTS:?run make env},svc:import:${IMPORT_CLIENT_SECRET:?run make env}
+      # Every service client gets its secret from its own variable: a container receives only
+      # its own secret (import: IMPORT_CLIENT_SECRET), never the secrets of the other services.
+      # A lab2/.env from before B8 has no PLANNER_/TRIP_CLIENT_SECRET: delete it and run make env.
+      AUTH_SERVICE_CLIENTS: svc:planner:${PLANNER_CLIENT_SECRET:?run make env},svc:trip:${TRIP_CLIENT_SECRET:?run make env},svc:import:${IMPORT_CLIENT_SECRET:?run make env}
       AUTH_ADMIN_USERS: ${AUTH_ADMIN_USERS:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8000/ready',timeout=2)"]
@@ -201,6 +205,118 @@ services:
     cpus: 1.0
     mem_limit: 256m
 
+  # routing (B4) has no database. Default engine: the fixed demo graph — the planner test road
+  # (400 km from Iasi on bearing 200°, synthetic, not real roads) with a node every 500 m,
+  # derived at start by lab2/tests/e2e/data/make_graph.py (deterministic, nothing downloaded).
+  # make demo-osrm overrides ROUTING_ENGINE/OSRM_URL with lab2/tests/demo/compose.osrm.yaml.
+  routing:
+    image: frp/routing:dev
+    build: { context: ., dockerfile: services/routing/Dockerfile }
+    command: ["sh", "-c", "python /tests/e2e/data/make_graph.py /tmp/demo-graph.json >/dev/null && exec uvicorn app.main:app --host 0.0.0.0 --port 8003 --no-access-log"]
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: routing
+      PORT: "8003"
+      ROUTING_ENGINE: fixture
+      ROUTING_FIXTURE_FILE: /tmp/demo-graph.json
+    volumes:
+      - ./tests:/tests:ro
+    depends_on:
+      auth: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8003/ready',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.5
+    mem_limit: 256m
+
+  planner-migrate:
+    image: frp/planner:dev
+    build: { context: ., dockerfile: services/planner/Dockerfile }
+    command: ["python", "-m", "frp_platform.migrate", "migrations"]
+    environment:
+      SERVICE_NAME: planner
+      DATABASE_URL: postgresql://planner_svc:${PLANNER_DB_PASSWORD}@postgres:5432/planner_db
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    cpus: 0.5
+    mem_limit: 256m
+
+  # planner (B5/B6): POST /v1/plans synchronously (vehicle + routing + catalog), StopMissed
+  # consumer and PlanReady outbox relay through RabbitMQ.
+  planner:
+    image: frp/planner:dev
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: planner
+      PORT: "8005"
+      DATABASE_URL: postgresql://planner_svc:${PLANNER_DB_PASSWORD}@postgres:5432/planner_db
+      ON_BEHALF_ALLOWED_CALLERS: svc:trip
+      ROUTING_URL: http://routing:8003
+      CATALOG_URL: http://catalog:8002
+      VEHICLE_URL: http://vehicle:8004
+      AUTH_TOKEN_URL: http://auth:8000/internal/v1/auth/service-token
+      PLANNER_CLIENT_ID: svc:planner
+      PLANNER_CLIENT_SECRET: ${PLANNER_CLIENT_SECRET:?run make env}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-frp}:${RABBITMQ_PASSWORD:?run make env}@rabbitmq:5672/frp
+    depends_on:
+      planner-migrate: { condition: service_completed_successfully }
+      auth: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8005/health',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.5
+    mem_limit: 256m
+
+  trip-migrate:
+    image: frp/trip:dev
+    build: { context: ., dockerfile: services/trip/Dockerfile }
+    command: ["python", "-m", "frp_platform.migrate", "migrations"]
+    environment:
+      SERVICE_NAME: trip
+      DATABASE_URL: postgresql://trip_svc:${TRIP_DB_PASSWORD}@postgres:5432/trip_db
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    cpus: 0.5
+    mem_limit: 256m
+
+  # trip (B6): trips, GPS points, StopMissed outbox relay, PlanReady consumer, watchdog.
+  trip:
+    image: frp/trip:dev
+    environment:
+      <<: *svc-env
+      SERVICE_NAME: trip
+      PORT: "8006"
+      DATABASE_URL: postgresql://trip_svc:${TRIP_DB_PASSWORD}@postgres:5432/trip_db
+      PLANNER_URL: http://planner:8005
+      AUTH_TOKEN_URL: http://auth:8000/internal/v1/auth/service-token
+      TRIP_CLIENT_ID: svc:trip
+      TRIP_CLIENT_SECRET: ${TRIP_CLIENT_SECRET:?run make env}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-frp}:${RABBITMQ_PASSWORD:?run make env}@rabbitmq:5672/frp
+    depends_on:
+      trip-migrate: { condition: service_completed_successfully }
+      auth: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8006/health',timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    cpus: 0.5
+    mem_limit: 256m
+
   gateway:
     image: nginx:1.28-alpine
     environment:
@@ -214,6 +330,9 @@ services:
       vehicle: { condition: service_healthy }
       catalog: { condition: service_healthy }
       import: { condition: service_healthy }
+      routing: { condition: service_healthy }
+      planner: { condition: service_healthy }
+      trip: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 15s

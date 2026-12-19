@@ -72,4 +72,4 @@ docker run --rm -p 8006:8006 --env-file trip.env frp/trip:dev   # перемен
 
 - Финиш (`completed`) не наступает автоматически: деталь вне B0.
 - Фоновая навигация не входит в задачу.
-- trip и planner пока не в `compose.yaml` и шлюзе (как planner и routing в B5). Решение — в B8.
+- С B8 (#9) trip и planner входят в `compose.yaml` и шлюз (`/v1/trips`, `/v1/plans`); проверка — `make demo`.

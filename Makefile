@@ -12,6 +12,12 @@
 #                 after COMMIT before ACK, late PlanReady v2 while v3 waits; DB and API compared (B6)
 #   make faults   routing, database and broker stopped one at a time on a stand of its own (frp-faults-*),
 #                 restored after each experiment; access, request_id across services, no leaks (B7)
+#   make demo     the defence story on fixed data from a clean state (compose project frpdemo, port 8090):
+#                 six services, 50/25 l, 10/13 min, trip, GPS, replan via RabbitMQ, repeated event,
+#                 restart with data kept, routing stopped; stack left running (B8)
+#   make demo-osrm  the same stack with a real local OSRM graph and the real Romanian stations
+#                 (project frposrm, port 8091; graph and .osm.pbf outside Git, see lab2/docs/routing-graph.md)
+#   make demo-down  stop the demo stacks (frpdemo, frposrm) and delete their volumes
 #   make check    kit check (tools/check.py), independent of the application
 
 # Docker Desktop on macOS may not put docker in PATH: fall back to the app bundle.
@@ -21,7 +27,7 @@ COMPOSE := $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frp
 export COMPOSE
 PYTHON ?= python3
 
-.PHONY: doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test trip-test routing-osrm e2e faults contracts check logs ps stats
+.PHONY: demo demo-osrm demo-down doctor env up smoke smoke-fast down clean unit test catalog-test import-test vehicle-test routing-test planner-test trip-test routing-osrm e2e faults contracts check logs ps stats
 
 doctor:
 	@DOCKER="$(DOCKER)" sh lab2/scripts/doctor.sh
@@ -97,6 +103,19 @@ faults:
 # Real local OSRM on a graph outside Git (OSRM_DATA_DIR, see lab2/docs/routing-graph.md).
 routing-osrm:
 	DOCKER="$(DOCKER)" sh lab2/tests/routing/osrm-live.sh
+
+# Own compose project (frpdemo, 127.0.0.1:8090, RabbitMQ UI 127.0.0.1:15673): `make up` is not touched.
+demo: env
+	DOCKER="$(DOCKER)" PYTHON="$(PYTHON)" sh lab2/tests/demo/run.sh
+
+# Real OSRM (OSRM_DATA_DIR/OSRM_GRAPH) and the regional .osm.pbf for import (OSM_DIR), both outside Git.
+demo-osrm: env
+	DOCKER="$(DOCKER)" PYTHON="$(PYTHON)" sh lab2/tests/demo/osrm.sh
+
+demo-down: env
+	GATEWAY_PORT=8090 RABBITMQ_UI_PORT=15673 $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frpdemo down --remove-orphans --volumes
+	OSRM_DATA_DIR=/nonexistent OSM_DIR=/nonexistent GATEWAY_PORT=8091 RABBITMQ_UI_PORT=15674 $(DOCKER) compose -f lab2/compose.yaml \
+	  -f lab2/tests/demo/compose.osrm.yaml --env-file lab2/.env -p frposrm down --remove-orphans --volumes
 
 contracts:
 	DOCKER="$(DOCKER)" sh lab2/tests/contracts/run.sh
