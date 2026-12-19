@@ -10,7 +10,9 @@ of this test road and must not be told as numbers of a real route (that is make 
 Steps: six processes and their /ready · catalog · access (owner, no token, second user) ·
 profile and range 50/25 l · plans 50 l, 25 l with 10 and 13 min · reserve boundary · trip with
 the selected station · three GPS points (one noisy) and a repeated point · replan through
-RabbitMQ → one current plan · the same StopMissed published again → still one application ·
+RabbitMQ → one current plan · the same StopMissed published again: first to a key with no queue
+(E0, must NOT count) and while planner is paused (E1a, delivered but not processed, must NOT count),
+then processed — planner and trip log the duplicate for THIS event_id — and still one application ·
 restart of the whole stack (volumes kept) → profile, catalog, trip unchanged · routing stopped →
 safe 502 with request_id, station search still works, routing back.
 Writes lab2/tests/demo/out/demo-run.json (anonymised ids, no tokens). Exit 1 on any FAIL.
@@ -22,7 +24,7 @@ import math
 import sys
 import time
 
-from demo_lib import (GATEWAY, ROOT, SERVICES, anon, as_service, check, compose, finish, http, login,
+from demo_lib import (GATEWAY, ROOT, SERVICES, anon, as_service, check, compose, finish, http, log_events, login,
                       logs_with, mq_publish, new_rid, psql, read_env, ready_inside, revision, wait_until)
 
 DATA = json.loads((ROOT / "lab2/tests/planner/data/planner-stations.json").read_text(encoding="utf-8"))
@@ -170,9 +172,15 @@ def main() -> int:
           f"исключены {reasons}; предупреждения {warn}",
           reasons.get("st-node-100") == ["fuel_type_mismatch"] and reasons.get("st-node-150") == ["closed_at_arrival"]
           and reasons.get("st-node-210") == ["closed_at_arrival"] and "hours_unknown" in warn.get("st-node-240", []))
+    # 404 bodies differ only in request_id and instance (= the requested path, different on purpose)
+    strip = lambda b: {k: v for k, v in (b or {}).items() if k not in ("request_id", "instance")}
     st, _, foreign, _ = http("GET", f"/v1/plans/{p25['plan_id']}", tok_b)
-    check("A2", "второй водитель читает чужой план", "GET /v1/plans/{план A} токеном B", "404 plan_not_found",
-          f"{st} {foreign.get('code') if isinstance(foreign, dict) else foreign}", st == 404)
+    st_m, _, missing, _ = http("GET", f"/v1/plans/{new_rid()}", tok_b)
+    check("A2", "второй водитель читает чужой план", "GET /v1/plans/{план A} и /v1/plans/{несуществующий} токеном B",
+          "оба 404 plan_not_found, тела равны без request_id и instance (instance — запрошенный путь)",
+          f"{st} {foreign.get('code') if isinstance(foreign, dict) else foreign}; {st_m} "
+          f"{missing.get('code') if isinstance(missing, dict) else missing}; равны: {strip(foreign) == strip(missing)}",
+          st == 404 and st_m == 404 and strip(foreign) == strip(missing))
 
     # --- 5. trip with the selected station -------------------------------------------------
     print("== 5. поездка с выбранной АЗС (trip)")
@@ -183,10 +191,9 @@ def main() -> int:
           st == 201 and trip.get("status") == "active" and trip.get("route_version") == 1)
     st_b, _, fb, _ = http("GET", f"/v1/trips/{tid}", tok_b)
     st_m, _, fm, _ = http("GET", f"/v1/trips/{new_rid()}", tok_a)
-    strip = lambda b: {k: v for k, v in (b or {}).items() if k not in ("request_id", "instance")}
     check("A3", "чужая поездка", "GET /v1/trips/{поездка A} токеном B; несуществующая токеном A",
-          "404 trip_not_found, ответы неразличимы", f"{st_b} {fb.get('code')}; {st_m} {fm.get('code')}; "
-          f"равны без request_id: {strip(fb) == strip(fm)}", st_b == 404 and strip(fb) == strip(fm))
+          "оба 404 trip_not_found, тела равны без request_id и instance", f"{st_b} {fb.get('code')}; {st_m} {fm.get('code')}; "
+          f"равны: {strip(fb) == strip(fm)}", st_b == 404 and strip(fb) == strip(fm))
 
     # --- 6. three GPS points, missed stop, replan through RabbitMQ --------------------------
     print("== 6. три GPS-точки: до съезда, шум, после съезда → пропуск → пересчёт через RabbitMQ")
@@ -240,23 +247,62 @@ def main() -> int:
           {"gateway", "trip", "planner"} <= {c["service"] for c in chain})
 
     # --- 7. the same StopMissed published again --------------------------------------------
-    print("== 7. повтор события: тот же StopMissed v2 ещё раз в RabbitMQ")
-    sm = psql("trip_db", f"SELECT event_id, routing_key, body::text FROM outbox WHERE trip_id = '{tid}' "
-                         f"AND route_version = 2 AND event_type = 'StopMissed.v1'", env)
-    before_api = http("GET", f"/v1/trips/{tid}", tok_a)[2]
-    routed = mq_publish(env, sm[0][1], sm[0][2], sm[0][0])
-    time.sleep(4)
-    after_api = http("GET", f"/v1/trips/{tid}", tok_a)[2]
-    reqs = psql("planner_db", f"SELECT route_version, status, attempt FROM plan_requests WHERE trip_id = '{tid}'", env)
-    pr_out = psql("planner_db", f"SELECT count(*) FROM outbox WHERE trip_id = '{tid}'", env)
-    apps = psql("trip_db", f"SELECT route_version, plan_ready_status FROM plan_applications WHERE trip_id = '{tid}'", env)
-    inbox = psql("trip_db", f"SELECT route_version, outcome FROM inbox WHERE trip_id = '{tid}' ORDER BY received_at", env)
-    check("E1", "повторная доставка StopMissed v2", f"тот же event_id {sm[0][0][:8]}…, routed={routed.get('routed')}",
-          "planner: 1 запрос v2 attempt 1, 1 PlanReady; trip: 1 применение; ответ API не изменился",
-          f"plan_requests {reqs}; planner outbox {pr_out[0][0]}; plan_applications {apps}; inbox {inbox}; "
-          f"API равен: {before_api == after_api}",
-          reqs == [["2", "ready", "1"]] and pr_out[0][0] == "1" and apps == [["2", "ready"]]
-          and before_api == after_api)
+    print("== 7. повтор события: тот же StopMissed v2 ещё раз в RabbitMQ (и два контроля, что проверка не ложная)")
+    sm_id, sm_key, sm_body = psql("trip_db", f"SELECT event_id, routing_key, body::text FROM outbox WHERE trip_id = "
+                                             f"'{tid}' AND route_version = 2 AND event_type = 'StopMissed.v1'", env)[0]
+    pr_id = psql("planner_db", f"SELECT event_id FROM outbox WHERE trip_id = '{tid}' AND route_version = 2", env)[0][0]
+
+    def evidence() -> dict:
+        """What a processed duplicate leaves behind, tied to THIS event: planner logs duplicate_stop_missed
+        for the StopMissed event_id and re-sends the stored PlanReady (published_at moves), trip logs
+        duplicate_plan_ready for that PlanReady event_id. Plus the state that must NOT change."""
+        lines = log_events(["planner", "trip"])
+        return {
+            "planner_dup": sum(1 for d in lines if d.get("code") == "duplicate_stop_missed" and d.get("event_id") == sm_id),
+            "trip_dup": sum(1 for d in lines if d.get("code") == "duplicate_plan_ready" and d.get("event_id") == pr_id),
+            "pr_published_at": psql("planner_db", f"SELECT coalesce(published_at::text, 'pending') FROM outbox WHERE event_id = '{pr_id}'", env)[0][0],
+            "state": (psql("planner_db", f"SELECT route_version, status, attempt FROM plan_requests WHERE trip_id = '{tid}'", env),
+                      psql("planner_db", f"SELECT count(*) FROM outbox WHERE trip_id = '{tid}'", env),
+                      psql("trip_db", f"SELECT route_version, plan_ready_status FROM plan_applications WHERE trip_id = '{tid}'", env)),
+            "api": http("GET", f"/v1/trips/{tid}", tok_a)[2]}
+
+    def processed(e: dict, ref: dict) -> bool:
+        return (e["planner_dup"] == ref["planner_dup"] + 1 and e["trip_dup"] == ref["trip_dup"] + 1
+                and e["pr_published_at"] not in (ref["pr_published_at"], "pending"))
+
+    def unchanged(e: dict, ref: dict) -> bool:
+        return e["state"] == ref["state"] == ([["2", "ready", "1"]], [["1"]], [["2", "ready"]]) and e["api"] == ref["api"]
+
+    def show(e: dict, ref: dict) -> str:
+        return (f"duplicate_stop_missed {ref['planner_dup']}→{e['planner_dup']}, PlanReady переотправлен "
+                f"{e['pr_published_at'] != ref['pr_published_at']}, duplicate_plan_ready {ref['trip_dup']}→{e['trip_dup']}; "
+                f"plan_requests {e['state'][0]}, planner outbox {e['state'][1][0][0]}, plan_applications {e['state'][2]}, "
+                f"API прежний {e['api'] == ref['api']}")
+
+    ref = evidence()
+    neg = mq_publish(env, "demo.unbound.v1", sm_body, sm_id)  # no queue is bound to this key
+    time.sleep(3)
+    e0 = evidence()
+    check("E0", "отрицательный контроль: событие не доставлено", f"тот же StopMissed v2 на ключ без очереди "
+          f"demo.unbound.v1", "routed=false; обработки нет — проверка E1 на таком входе не прошла бы",
+          f"routed={neg.get('routed')}; {show(e0, ref)}", neg.get("routed") is False and not processed(e0, ref)
+          and e0["planner_dup"] == ref["planner_dup"] and unchanged(e0, ref))
+    compose("pause", "planner")
+    try:
+        pos = mq_publish(env, sm_key, sm_body, sm_id)
+        time.sleep(4)
+        e1a = evidence()
+        check("E1a", "контроль: доставлено, но ещё не обработано (planner на паузе)", f"тот же event_id "
+              f"{sm_id[:8]}… на {sm_key}", "routed=true, обработок 0 — сохранённое состояние ещё не успех",
+              f"routed={pos.get('routed')}; {show(e1a, ref)}", pos.get("routed") is True
+              and e1a["planner_dup"] == ref["planner_dup"] and e1a["trip_dup"] == ref["trip_dup"])
+    finally:
+        compose("unpause", "planner")
+    e1 = wait_until(lambda: (lambda e: e if processed(e, ref) else None)(evidence()), 30, 1) or evidence()
+    check("E1", "повторная доставка StopMissed v2 обработана один раз", "planner снят с паузы",
+          "planner: duplicate_stop_missed по этому event_id +1 и повторная отправка того же PlanReady; trip: "
+          "duplicate_plan_ready +1; по-прежнему 1 запрос v2 attempt 1, 1 PlanReady, 1 применение; ответ API прежний",
+          show(e1, ref), pos.get("routed") is True and processed(e1, ref) and unchanged(e1, ref))
 
     # --- 8. restart, data kept ---------------------------------------------------------------
     print("== 8. перезапуск всего стека (docker compose down; up), тома сохраняются")
@@ -323,8 +369,9 @@ def main() -> int:
                       "status_25_13": "candidate" if s["station_id"] in by_id(p13["candidates"]) else "excluded"}
                      for s in p25["candidates"] + p25["excluded"]],
         "selected": "st-node-170", "missed": r3[2].get("missed_station_id"),
-        "gps": [{"seq": pt["seq"], "lat": pt["lat"], "lon": pt["lon"], "result": a[2].get("position_result")}
-                for pt, a in zip(points, answers)],
+        # names as in defense.md and steps G1-G3: seq 1..4 = P1, P1′ (noise), P2, P3
+        "gps": [{"seq": pt["seq"], "label": name, "lat": pt["lat"], "lon": pt["lon"], "result": a[2].get("position_result")}
+                for name, pt, a in zip(("P1", "P1′", "P2", "P3"), points, answers)],
         "replan_candidates": ids(final.get("candidates", [])),
         "plans": {k: {"status": v["status"], "candidates": ids(v["candidates"]),
                       "range": v["display"]["range"]} for k, v in plans.items()},

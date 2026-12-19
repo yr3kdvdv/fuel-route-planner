@@ -50,25 +50,37 @@ def svg(scheme: dict) -> str:
                      f'font-size="13" font-weight="bold">{esc(scheme.get(label + "_label", label))}</text>')
     sel, missed = scheme.get("selected"), scheme.get("missed")
     labels = len(stations) <= 20  # a real route has dozens of stations: colour and tooltip only
-    for i, s in enumerate(sorted(stations, key=lambda s: (-s["lat"], s["id"]))):
+    placed: list[float] = []      # label baselines already used (all labels go to the right)
+
+    def free_y(y: float) -> float:
+        while any(abs(y - q) < 13 for q in placed):
+            y += 13
+        placed.append(y)
+        return y
+
+    for s in sorted(stations, key=lambda s: (-s["lat"], s["id"])):
         x, y = f(s["lat"], s["lon"])
         st = s.get("status_25_10", "")
         color = COLORS["selected"] if s["id"] == sel else COLORS["candidate"] if st == "candidate" else COLORS["excluded"]
         parts.append(f'<circle cx="{x}" cy="{y}" r="5" fill="{color}"><title>{esc(s["id"])}: {esc(st)}</title></circle>')
         if labels or s["id"] == missed:
             short = s["id"].replace("st-node-", "").replace("st-way-", "w")
-            text = f'{short} ✕ пропущена' if s["id"] == missed else f'{short} {st.replace("excluded:", "")}'
-            dx, anchor = (9, "start") if i % 2 == 0 or x < 260 else (-9, "end")  # never clip at the left edge
-            parts.append(f'<text x="{x + dx}" y="{y + 4}" font-size="10" text-anchor="{anchor}" fill="{color}">'
-                         f'{esc(text)}</text>')
+            text = f'{short} ✕ выбрана и пропущена' if s["id"] == missed else f'{short} {st.replace("excluded:", "")}'
+            ly = free_y(y + 4)
+            parts.append(f'<line x1="{x + 5}" y1="{y}" x2="{x + 40}" y2="{ly - 4}" stroke="{color}" stroke-width="0.5"/>'
+                         f'<text x="{x + 43}" y="{ly}" font-size="10" fill="{color}">{esc(text)}</text>')
+    if gps:  # a column in the free space left of the road: never clipped, never over a station label
+        x0, y0 = f(gps[0]["lat"], gps[0]["lon"])
+        parts.append(f'<text x="30" y="{y0 - 150}" font-size="11" font-weight="bold">GPS у выбранной АЗС:</text>')
     for k, g in enumerate(gps):
         x, y = f(g["lat"], g["lon"])
         color = COLORS["noise"] if g.get("result") == "noise" else COLORS["gps"]
+        name = f'{g.get("label", "seq " + str(g["seq"]))} (seq {g["seq"]})'
+        ly = y0 - 134 + 14 * k
         parts.append(f'<rect x="{x - 4}" y="{y - 4}" width="8" height="8" fill="{color}" stroke="#fff">'
-                     f'<title>GPS seq {g["seq"]}: {esc(g.get("result"))}</title></rect>'
-                     f'<line x1="{x}" y1="{y}" x2="{x + 160}" y2="{y - 40 + 14 * k}" stroke="{color}" stroke-width="0.5"/>'
-                     f'<text x="{x + 163}" y="{y - 37 + 14 * k}" font-size="10" fill="{color}">'
-                     f'P{g["seq"]}: {esc(g.get("result"))}</text>')
+                     f'<title>GPS {esc(name)}: {esc(g.get("result"))}</title></rect>'
+                     f'<rect x="30" y="{ly - 8}" width="8" height="8" fill="{color}"/>'
+                     f'<text x="43" y="{ly}" font-size="10" fill="{color}">{esc(name)}: {esc(g.get("result"))}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -87,6 +99,10 @@ def main(src: str, dst: str) -> None:
               f'<span style="color:{COLORS["gps"]}">■ GPS принята</span> · '
               f'<span style="color:{COLORS["noise"]}">■ GPS шум</span>')
     summ = run.get("summary", {})
+    gps_legend = ""
+    if (scheme or {}).get("gps"):
+        gps_legend = " GPS-точки: " + ", ".join(f'{g.get("label", "?")} = seq {g["seq"]} ({g.get("result")})'
+                                                for g in scheme["gps"]) + "."
     counts = {}
     for st in (scheme or {}).get("stations", []):
         key = "candidate" if st.get("status_25_10") == "candidate" else "excluded"
@@ -104,7 +120,7 @@ tr.fail td{{background:#fce8e6}}.cap{{background:#fff4e5;border:1px solid #f0c36
 HTML построен lab2/tests/demo/render.py из JSON рядом с ним.</p>
 <p>Итог: {esc(summ.get("passed"))} PASS, FAIL: {esc(summ.get("failed"))}</p>
 {svg(scheme) if scheme else ""}
-<p>{legend}. Статус станций — план 25 л, лимит объезда 10 мин: кандидатов {counts.get("candidate", 0)}, исключено {counts.get("excluded", 0)} (причина — в подсказке и подписи).</p>
+<p>{legend}.{gps_legend} Статус станций — план 25 л, лимит объезда 10 мин: кандидатов {counts.get("candidate", 0)}, исключено {counts.get("excluded", 0)} (причина — в подсказке и подписи).</p>
 <p><b>Пример для водителя:</b> {esc(run.get("driver_example", "—"))}</p>
 <h2>Шаги: вход, ожидание, факт</h2>
 <table><tr><th>id</th><th></th><th>шаг</th><th>вход</th><th>ожидание</th><th>факт</th></tr>{rows}</table>

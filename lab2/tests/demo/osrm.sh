@@ -32,8 +32,11 @@ start=$(date +%s)
 $COMPOSE up -d --build --wait --wait-timeout 300
 echo "   готово за $(( $(date +%s) - start )) с; шлюз $GATEWAY_URL"
 rc=0
+rm -f lab2/tests/demo/out/osrm-run.json lab2/tests/demo/out/osrm.html   # no stale result of an earlier run
 "$PYTHON" lab2/tests/demo/demo_osrm.py || rc=$?
-"$PYTHON" lab2/tests/demo/render.py lab2/tests/demo/out/osrm-run.json lab2/tests/demo/out/osrm.html || true
+# the scheme must be THIS run's: a render error is an error, an old HTML is never shown
+"$PYTHON" lab2/tests/demo/render.py lab2/tests/demo/out/osrm-run.json lab2/tests/demo/out/osrm.html \
+  || { echo "ОШИБКА: схема lab2/tests/demo/out/osrm.html не создана"; rc=1; }
 echo "memory: $("$DOCKER" stats --no-stream --format '{{.Name}} {{.MemUsage}}' frposrm-osrm-1 frposrm-routing-1 frposrm-import-1 2>/dev/null | tr '\n' ';')"
 echo "== стек frposrm оставлен запущенным: $GATEWAY_URL; остановить: make demo-down"
 exit "$rc"

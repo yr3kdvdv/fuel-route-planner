@@ -33,7 +33,10 @@ $COMPOSE up -d --build --wait --wait-timeout 300
 echo "   готово за $(( $(date +%s) - start )) с; шлюз $GATEWAY_URL"
 $COMPOSE ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
 rc=0
+rm -f lab2/tests/demo/out/demo-run.json lab2/tests/demo/out/demo.html   # no stale result of an earlier run
 "$PYTHON" lab2/tests/demo/demo.py || rc=$?
-"$PYTHON" lab2/tests/demo/render.py lab2/tests/demo/out/demo-run.json lab2/tests/demo/out/demo.html || true
+# the scheme must be THIS run's: a render error is an error, an old HTML is never shown
+"$PYTHON" lab2/tests/demo/render.py lab2/tests/demo/out/demo-run.json lab2/tests/demo/out/demo.html \
+  || { echo "ОШИБКА: схема lab2/tests/demo/out/demo.html не создана"; rc=1; }
 echo "== стек $DEMO_PROJECT оставлен запущенным для вопросов: $GATEWAY_URL; остановить: make demo-down"
 exit "$rc"

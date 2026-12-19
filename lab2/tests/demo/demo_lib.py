@@ -170,6 +170,19 @@ def mq_publish(env: dict, routing_key: str, payload: str, message_id: str) -> di
         return json.loads(r.read())
 
 
+def log_events(services: list[str]) -> list[dict]:
+    """Every JSON log line of these services (current containers), parsed; other lines skipped."""
+    out = []
+    for line in compose("logs", "--no-color", "--no-log-prefix", *services).stdout.splitlines():
+        i = line.find("{")
+        if i >= 0:
+            try:
+                out.append(json.loads(line[i:]))
+            except ValueError:
+                pass
+    return out
+
+
 def logs_with(rid: str, services: list[str]) -> list[dict]:
     """JSON log lines of these services that carry request_id = rid (timestamp order)."""
     proc = compose("logs", "--no-color", "--no-log-prefix", *services)

@@ -2,7 +2,7 @@
 
 Учебный микросервисный backend: водитель едет из Ясс, получает достижимые АЗС по маршруту с учётом запаса хода, типа топлива, лимита объезда и часов работы, выбирает одну и, если пропустил её, получает новый план от текущей позиции. Повтор события о пропуске не создаёт второго пересчёта.
 
-Все факты ниже привязаны к коду ветки `docs/9-demo`, выросшей из `main` 731c9b6 (B1–B7 приняты). Демо-прогоны раздела 8 выполнены из чистой копии на ревизии `152ca56`; ревизия записана в JSON прогонов. Этот файл — результат B8 ([#9](https://github.com/yr3kdvdv/fuel-route-planner/issues/9)); оценку он не прогнозирует, тег не ставится до приёмки.
+Все факты ниже привязаны к коду ветки `docs/9-demo`, выросшей из `main` 731c9b6 (B1–B7 приняты). Демо-прогоны раздела 8 выполнены из чистой копии; ревизия каждого прогона записана в его JSON и в [tests/demo/snapshot/README.md](tests/demo/snapshot/README.md). Этот файл — результат B8 ([#9](https://github.com/yr3kdvdv/fuel-route-planner/issues/9)); оценку он не прогнозирует, тег не ставится до приёмки.
 
 Связанные документы: [бриф](docs/brief.md) · [backlog](docs/backlog.md) · [архитектура](docs/architecture.md) · [ADR 0001 хранение](docs/adr/0001-storage.md) · [ADR 0002 пересчёт](docs/adr/0002-recalculation.md) · [контракты](contracts/README.md) · [REST](contracts/rest.md) · [репетиция защиты](docs/defense.md) · [граф OSRM](docs/routing-graph.md).
 
@@ -22,7 +22,7 @@
 
 ```mermaid
 flowchart LR
-  C["Клиент / make demo"] -->|"127.0.0.1:8080 /v1/*"| GW["Шлюз nginx<br/>auth_request, X-Request-ID"]
+  C["Клиент"] -->|"/v1/* на 127.0.0.1:8080 (make up), 8090 (make demo), 8091 (make demo-osrm)"| GW["Шлюз nginx<br/>auth_request, X-Request-ID"]
   GW --> AUTH["auth (JWT)"]
   GW --> IMP["import :8001"] & CAT["catalog :8002"] & VEH["vehicle :8004"] & PL["planner :8005"] & TR["trip :8006"]
   IMP -->|"batch API"| CAT
@@ -64,7 +64,7 @@ make doctor   # архитектура, Docker, лимиты, arm64-образы
 make env      # lab2/.env из lab2/.env.example со случайными секретами (mode 600, в Git не попадает)
 ```
 
-`lab2/.env` из версий до B8 содержит `AUTH_SERVICE_CLIENTS` вместо `PLANNER_CLIENT_SECRET`/`TRIP_CLIENT_SECRET`: compose остановится с «run make env». Удалите старый файл (и, если тома `frp_*` созданы с ним, выполните `make clean`) и повторите `make env`.
+`lab2/.env` из версий до B8 содержит `AUTH_SERVICE_CLIENTS` вместо `PLANNER_CLIENT_SECRET`/`TRIP_CLIENT_SECRET`: compose остановится с «run make env». Удалите старый файл и повторите `make env`. Тома `frp_*`, созданные со старыми паролями, с новым файлом не откроются: `make clean` удаляет их **вместе с данными** (профили, каталог, поездки). В новой копии репозитория без старых томов `make clean` не нужен.
 
 ## 4. Конфигурация (без секретов)
 
@@ -76,7 +76,7 @@ make env      # lab2/.env из lab2/.env.example со случайными се�
 | `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | брокер (vhost `frp`) |
 | `AUTH_TEST_USERS`, `AUTH_ADMIN_USERS` | учебные учётные записи `driver_a`, `driver_b`, `ops_admin` (роль admin запускает импорт) |
 | `PLANNER_CLIENT_SECRET`, `TRIP_CLIENT_SECRET`, `IMPORT_CLIENT_SECRET` | сервисные клиенты; compose собирает из них список для auth |
-| `GATEWAY_PORT` (8080), `RABBITMQ_UI_PORT` (15672), `LOG_LEVEL` | порты на 127.0.0.1 и уровень логов |
+| `GATEWAY_PORT` (8080), `RABBITMQ_UI_PORT` (15672), `LOG_LEVEL` | порты на 127.0.0.1 для `make up` и уровень логов. `make demo` и `make demo-osrm` подставляют свои: 8090/15673 и 8091/15674 |
 
 Переменные каждого сервиса (адреса соседей, таймауты, лимиты) — в его README: [import](services/import/README.md), [catalog](services/catalog/README.md), [routing](services/routing/README.md), [vehicle](services/vehicle/README.md), [planner](services/planner/README.md), [trip](services/trip/README.md).
 
@@ -118,7 +118,7 @@ $C exec planner python -c "import urllib.request as u;print(u.urlopen('http://12
 | planner | 8005 | `planner_db` / `planner_svc` | `POST /v1/plans`, `GET /v1/plans/{id}` |
 | trip | 8006 | `trip_db` / `trip_svc` | `POST /v1/trips`, `PUT /v1/trips/{id}/selected-stop`, `POST …/positions`, `POST …/replan`, `GET /v1/trips/{id}` |
 
-На хост опубликованы только шлюз `127.0.0.1:8080` и консоль RabbitMQ `127.0.0.1:15672` (smoke I5, CT13, IM9). Роль сервиса не подключается к чужой БД (smoke B1–B3). Чужие таблицы никто не читает: соседи доступны только по API. Владелец ресурса — `sub` из токена; чужая поездка, план или профиль дают тот же 404, что несуществующие (smoke D5–D6, demo A2–A3).
+На хост опубликованы только шлюз и консоль RabbitMQ, обе на 127.0.0.1: для `make up` — 8080 и 15672, для `make demo` — 8090 и 15673, для `make demo-osrm` — 8091 и 15674 (smoke I5, CT13, IM9). Роль сервиса не подключается к чужой БД (smoke B1–B3). Чужие таблицы никто не читает: соседи доступны только по API. Владелец ресурса — `sub` из токена; чужая поездка, план или профиль дают тот же 404, что несуществующие: тела ответов совпадают, кроме `request_id` и `instance` (`instance` — запрошенный путь, он у двух запросов разный) (smoke D5–D6, demo A2–A3).
 
 ## 6. API и примеры
 
@@ -162,7 +162,7 @@ CI (`.github/workflows/lab2-platform.yml`, linux/amd64) на main 731c9b6 — [r
 
 ### Демо на фиксированных данных — `make demo`
 
-Вход: учебная дорога 400 км из Ясс по азимуту 200° (не реальные дороги, 0.045 с/м) и 14 учебных АЗС `lab2/tests/planner/data/` (синтетические). **Числа ниже — свойства этой дороги, не реального маршрута.** Результат: `lab2/tests/demo/out/demo-run.json` и схема `out/demo.html`. Факты таблицы — прогон из чистой копии на `152ca56`, снимок — [`tests/demo/snapshot/`](tests/demo/snapshot/) (JSON и HTML).
+Вход: учебная дорога 400 км из Ясс по азимуту 200° (не реальные дороги, 0.045 с/м) и 14 учебных АЗС `lab2/tests/planner/data/` (синтетические). **Числа ниже — свойства этой дороги, не реального маршрута.** Результат: `lab2/tests/demo/out/demo-run.json` и схема `out/demo.html`. Факты таблицы — прогон из чистой копии (ревизия — в snapshot/README.md), снимок — [`tests/demo/snapshot/`](tests/demo/snapshot/) (JSON и HTML).
 
 | Шаг | Вход | Ожидание | Факт |
 |---|---|---|---|
@@ -174,17 +174,19 @@ CI (`.github/workflows/lab2-platform.yml`, linux/amd64) на main 731c9b6 — [r
 | P2 | 25 л, лимит 10 | `stop_required`, несколько АЗС | 7 АЗС, первая st-node-170: 170.0 км, +4 мин, ≈13.1 л, 10:09 |
 | P3 | 25 л, лимит 10 → 13 | st-node-120 (150 м от трассы, объезд 780 с) исключена, затем кандидат | 10: `detour_exceeds_limit` 780 с; 13: rank 8 из 8, +13 мин |
 | P4, P5 | граница резерва, топливо, часы | 2857 да / 2858 нет; 100 mismatch; 150, 210 closed; 230, 240 hours_unknown | совпало |
-| A2, A3 | чужой план и поездка токеном B | 404, неотличим от несуществующего | 404 `plan_not_found`; 404 `trip_not_found`, тела равны без request_id |
+| A2, A3 | чужой и несуществующий план токеном B; чужая поездка токеном B и несуществующая токеном A | по два 404, тела равны без `request_id` и `instance` | 404 `plan_not_found` ×2 и 404 `trip_not_found` ×2, тела равны |
 | T1 | поездка с st-node-170 | 201 active v1 | 201 «В пути» |
 | G1 | P1 (до съезда), P1' (85 м точность), P2 | accepted 0 / noise 0 / accepted 1 | совпало |
 | G2, G3 | P3; повтор P3 с тем же seq | 202 replanning v2; тот же 202 `duplicate` | совпало |
 | G4 | опрос `GET /v1/trips/{id}` | awaiting_selection v2, новые АЗС | ≈0.3 с, 7 АЗС от текущей позиции |
 | L1 | логи по request_id P3 | шлюз → trip → planner → trip | 9 строк: `stop_missed`, `event_published StopMissed.v1`, `replan_started`, `plan_created`, `replan_stored`, `event_published PlanReady.v1`, `plan_ready_applied` |
-| E1 | тот же StopMissed v2 (тот же event_id) ещё раз в `frp.events` | один пересчёт, одно применение | `plan_requests` [v2 ready attempt 1], 1 PlanReady, `plan_applications` [v2], ответ API не изменился |
+| E0 | отрицательный контроль: тот же StopMissed v2 на ключ без очереди | `routed=false`, обработки нет | `routed=false`; `duplicate_stop_missed` 0→0, состояние прежнее |
+| E1a | контроль: тот же StopMissed v2 в `frp.events`, planner на паузе | доставлено, но не обработано — это ещё не успех | `routed=true`; `duplicate_stop_missed` 0→0 |
+| E1 | planner снят с паузы | обработка именно этого event_id и одно применение | planner `duplicate_stop_missed` 0→1 по этому event_id и повторная отправка того же PlanReady; trip `duplicate_plan_ready` 0→1; `plan_requests` [v2 ready attempt 1], 1 PlanReady, `plan_applications` [v2], ответ API прежний |
 | H1 | `compose down` и `up` без `-v` | профиль, каталог, поездка те же | совпало, перезапуск 8.4 с |
 | F1–F4 | routing остановлен | 502 с request_id, без адресов; поиск и поездка работают; лог; восстановление | 502 `routing_error` меньше чем за 0.1 с; 200 и 200; строки шлюза и planner; после старта routing план 200 |
 
-Итог: 25 PASS, 0 FAIL (и в рабочей копии, и в чистой; весь `make demo` из чистой копии — 27.6 с при собранных образах). Планы на учебной дороге — 0.05–0.12 с.
+Итог: 27 PASS, 0 FAIL (время — в snapshot/README.md; образы собраны заранее). Планы на учебной дороге — 0.05–0.12 с.
 
 ### Реальный маршрут — `make demo-osrm`
 
@@ -207,7 +209,12 @@ CI (`.github/workflows/lab2-platform.yml`, linux/amd64) на main 731c9b6 — [r
 
 ### Воспроизведение из чистой копии
 
-`git clone` в пустой каталог → `git checkout 152ca56` (без `lab2/.env`) → `make demo` (сам вызывает `make env`) → `make demo-down` → `make demo-osrm`. Результат: 25/25 и 8/8, снимок и таблица отличий от среды автора — [tests/demo/snapshot/README.md](tests/demo/snapshot/README.md).
+Новый прогон делайте на **текущей ревизии PR** (её SHA — в тексте PR и в передаче), а не на ревизии исторического снимка:
+
+1. Один раз **с сетью**: `make doctor`, затем `make demo` — скачиваются базовые образы (postgres, rabbitmq, nginx, python, OSRM) и пакеты `apt`/`pip` из Dockerfile, образы собираются. Без этого шага `up --build` без сети не пройдёт. Для `make demo-osrm` с сетью же готовятся выгрузка и граф ([routing-graph.md](docs/routing-graph.md)).
+2. Дальше без внешней сети: `git clone` в пустой каталог → `git checkout <SHA PR>` (без `lab2/.env`) → `make demo` (сам вызывает `make env`) → `make demo-down` → `make demo-osrm`.
+
+Снимок в [tests/demo/snapshot/](tests/demo/snapshot/) — результат одного такого прогона; его ревизия и отличия от среды автора записаны в [snapshot/README.md](tests/demo/snapshot/README.md). Холодная установка на втором компьютере с пустым кешем Docker не проверялась.
 
 Чистая копия нашла дефект, которого не было видно в рабочей: на `b372f66` файл `lab2/tests/demo/compose.osrm.yaml` не попал в Git (корневой `.gitignore` игнорирует `*.osrm*`), и `make demo-osrm` падал. Исправлено переименованием в `compose-osrm.yaml` (`152ca56`).
 
@@ -219,7 +226,7 @@ CI (`.github/workflows/lab2-platform.yml`, linux/amd64) на main 731c9b6 — [r
 |---:|---|---|---|---|
 | 20% | Сервисы | §5 «Шесть отдельных команд», `make demo` S0 | шесть контейнеров, порты 8001–8006, свой `/ready`, разные бизнес-операции | все сервисы на одном стеке Python/FastAPI; горизонтальное масштабирование не проверялось (ЛР3) |
 | 20% | Архитектура | [architecture.md](docs/architecture.md), [ADR 0001](docs/adr/0001-storage.md), [ADR 0002](docs/adr/0002-recalculation.md), smoke B1–B3 | своя БД и роль у каждого; роль не подключается к чужой БД; соседи только по API | один сервер PostgreSQL — общая точка отказа (осознанный компромисс ADR 0001) |
-| 15% | Взаимодействие | demo L1, G2–G4, E1; `make e2e` | REST-цепочка planner → vehicle/routing/catalog; StopMissed → planner → PlanReady → trip за ≈0.3 с; повторная доставка — одно применение | нагрузочные повторы и долгая недоступность брокера на демо-стенде не показаны (есть в `make faults`) |
+| 15% | Взаимодействие | demo L1, G2–G4, E0–E1; `make e2e` | REST-цепочка planner → vehicle/routing/catalog; StopMissed → planner → PlanReady → trip за ≈0.3 с; повторная доставка обработана (лог planner и trip по event_id) и дала одно применение; контроли недоставки и необработанной доставки не засчитываются | нагрузочные повторы и долгая недоступность брокера на демо-стенде не показаны (есть в `make faults`) |
 | 10% | Хранение | demo H1, smoke CT12/CT16, `make e2e` fault 1 | после `compose down`/`up` профиль, АЗС и поездка v2 те же | резервное копирование и миграции «назад» не входят в ЛР2 |
 | 10% | API и документация | `contracts/openapi/*.json`, `make contracts` (K4), §6 | OpenAPI кода = контракт для всех шести; примеры из прогона | Swagger UI только внутри сети compose; наружу не опубликован |
 | 5% | Доступ | demo A1–A3, smoke D1–D6, S1–S4, I6–I8 | владелец 200; без токена 401; второй пользователь 404, неотличимый от несуществующего | учебные учётные записи из `.env`, регистрации нет (вне шестёрки по уточнению) |
@@ -230,6 +237,6 @@ CI (`.github/workflows/lab2-platform.yml`, linux/amd64) на main 731c9b6 — [r
 
 - Шесть сервисов запускаются и проверяются по отдельности и вместе; демонстрация не зависит от сети аудитории и публичного OSRM.
 - Асинхронный путь после пропуска даёт один актуальный план даже при повторной доставке события; цена — outbox, inbox, ключи и сторож в двух сервисах.
-- **Компромисс:** один сервер PostgreSQL с отдельными БД и ролями вместо пяти серверов: изоляция данных доказуема ролями и проверена smoke, памяти нужно в разы меньше, но остановка сервера затрагивает пять сервисов сразу (`make faults` F2).
+- **Компромисс:** один сервер PostgreSQL с отдельными БД и ролями вместо пяти серверов: изоляция данных доказуема ролями и проверена smoke, по оценке ADR 0001 памяти нужно меньше (сравнительного замера пяти серверов не было), но остановка сервера затрагивает пять сервисов сразу (`make faults` F2).
 - Ограничения MVP: один регион, одна выбранная остановка, нет пробок и цен, расход — паспортная оценка, неизвестный график показывается явно. Числа учебной дороги не переносятся на реальный маршрут.
 - Дальше (ЛР3): Kubernetes, параллельный расчёт объездов, несколько остановок.
