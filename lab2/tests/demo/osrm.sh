@@ -20,7 +20,7 @@ export OSRM_DATA_DIR OSRM_GRAPH OSM_DIR
 GATEWAY_PORT="${DEMO_OSRM_PORT:-8091}"
 RABBITMQ_UI_PORT="${DEMO_OSRM_MQ_UI_PORT:-15674}"
 export GATEWAY_PORT RABBITMQ_UI_PORT
-COMPOSE="$DOCKER compose -f lab2/compose.yaml -f lab2/tests/demo/compose.osrm.yaml --env-file lab2/.env -p frposrm"
+COMPOSE="$DOCKER compose -f lab2/compose.yaml -f lab2/tests/demo/compose-osrm.yaml --env-file lab2/.env -p frposrm"
 GATEWAY_URL="http://127.0.0.1:$GATEWAY_PORT"
 RABBITMQ_UI_URL="http://127.0.0.1:$RABBITMQ_UI_PORT"
 export COMPOSE GATEWAY_URL RABBITMQ_UI_URL

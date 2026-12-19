@@ -8,7 +8,7 @@
 |---|---|---|
 | Данные | `fixtures/demo-graph.json`: синтетический граф, длины и время рёбер заданы вручную | граф OSRM региона, готовится вне Git: [docs/routing-graph.md](../../docs/routing-graph.md) |
 | Сеть | не нужна | HTTP к `OSRM_URL`, `GET /route/v1/{profile}/{lon,lat;…}` |
-| Где | `make test`, compose по умолчанию (`make up`, `make demo`): граф учебной дороги из `lab2/tests/e2e/data/make_graph.py` | `make demo-osrm` (compose + `lab2/tests/demo/compose.osrm.yaml`), `make routing-osrm` |
+| Где | `make test`, compose по умолчанию (`make up`, `make demo`): граф учебной дороги из `lab2/tests/e2e/data/make_graph.py` | `make demo-osrm` (compose + `lab2/tests/demo/compose-osrm.yaml`), `make routing-osrm` |
 | Отказы | `no_route` (точка дальше `ROUTING_MAX_SNAP_M` от узла или нет пути) | `no_route`, `osrm_error`, `osrm_timeout` |
 
 Оба реализуют `Engine.route(points) → Route(distance_m, duration_s, legs, geometry)` в [app/engine.py](app/engine.py). Маршрут через АЗС — один вызов с точками старт; АЗС; финиш. `legs[0]` — участок до АЗС, итог — весь путь через неё.

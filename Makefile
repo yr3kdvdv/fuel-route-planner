@@ -115,7 +115,7 @@ demo-osrm: env
 demo-down: env
 	GATEWAY_PORT=8090 RABBITMQ_UI_PORT=15673 $(DOCKER) compose -f lab2/compose.yaml --env-file lab2/.env -p frpdemo down --remove-orphans --volumes
 	OSRM_DATA_DIR=/nonexistent OSM_DIR=/nonexistent GATEWAY_PORT=8091 RABBITMQ_UI_PORT=15674 $(DOCKER) compose -f lab2/compose.yaml \
-	  -f lab2/tests/demo/compose.osrm.yaml --env-file lab2/.env -p frposrm down --remove-orphans --volumes
+	  -f lab2/tests/demo/compose-osrm.yaml --env-file lab2/.env -p frposrm down --remove-orphans --volumes
 
 contracts:
 	DOCKER="$(DOCKER)" sh lab2/tests/contracts/run.sh

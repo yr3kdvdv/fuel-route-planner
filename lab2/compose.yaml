@@ -4,7 +4,7 @@
 # the internal network; RabbitMQ UI is bound to 127.0.0.1 for local debugging only.
 # Six business services: import 8001, catalog 8002, routing 8003, vehicle 8004, planner 8005,
 # trip 8006 (container ports, not published). routing runs on the fixed demo graph by default;
-# lab2/tests/demo/compose.osrm.yaml switches it to a real local OSRM (make demo-osrm).
+# lab2/tests/demo/compose-osrm.yaml switches it to a real local OSRM (make demo-osrm).
 name: frp
 
 x-svc-env: &svc-env
@@ -208,7 +208,7 @@ services:
   # routing (B4) has no database. Default engine: the fixed demo graph — the planner test road
   # (400 km from Iasi on bearing 200°, synthetic, not real roads) with a node every 500 m,
   # derived at start by lab2/tests/e2e/data/make_graph.py (deterministic, nothing downloaded).
-  # make demo-osrm overrides ROUTING_ENGINE/OSRM_URL with lab2/tests/demo/compose.osrm.yaml.
+  # make demo-osrm overrides ROUTING_ENGINE/OSRM_URL with lab2/tests/demo/compose-osrm.yaml.
   routing:
     image: frp/routing:dev
     build: { context: ., dockerfile: services/routing/Dockerfile }
