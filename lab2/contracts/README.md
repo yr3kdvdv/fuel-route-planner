@@ -52,6 +52,8 @@
 }
 ```
 
+`type` и `title` задаются статусом (B7, #8): 400 `/v1/problems/bad-request`, 401 `unauthorized`, 403 `forbidden`, 404 `not-found`, 409 `conflict` «Конфликт состояния», 422 `validation`, 500 `internal` «Внутренняя ошибка» (только `internal_error`), 502 `dependency-error`, 503 `service-unavailable`, 504 `dependency-timeout` — все с префиксом `/v1/problems/`. Для 502 и 504 `title` называет зависимость по началу `code`: `routing_*` «Сервис маршрутов», `catalog_*` «Каталог АЗС», `vehicle_*` «Сервис автомобилей», `planner_*` «Планировщик», `osrm_*` «Дорожный движок» + «не ответил вовремя» (504) или «ответил ошибкой» (502); `partial_dependency_*` — «Часть проверок не завершилась вовремя» / «завершилась ошибкой». Клиент различает исходы по `status` и `code`, `title` — для человека.
+
 Без stack trace, SQL, адресов внутренних сервисов, токенов и личных данных (координаты трека, email). Подробности — только в логе сервиса с тем же `request_id`. Для 422 допускается `errors: [{"field": "fuel.fuel_l", "code": "exceeds_tank"}]`.
 
 | Код | Когда |

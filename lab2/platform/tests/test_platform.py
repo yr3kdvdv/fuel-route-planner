@@ -521,3 +521,191 @@ def test_health_and_ready_schemas_are_the_contract_ones():
                             "checks": {k: v for k, v in common["Ready"]["properties"]["checks"].items()
                                        if k != "description"}}}
         assert extra == {"properties": {"status": {"const": status}}}
+
+
+# --- outbox relay (B7 #8): ids in the outage log (Codex D1); no publish inside a DB transaction (D5)
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+
+class _OutboxConn:
+    """Unpublished outbox rows; answers the relay's claim and records every other statement."""
+
+    def __init__(self, rows):
+        self.rows, self.statements = rows, []
+
+    def execute(self, sql, params=()):
+        self.statements.append((" ".join(sql.split()), params))
+        head = " ".join(sql.split())
+        if head.startswith("SELECT") or head.startswith("UPDATE outbox SET claimed_until = now()"):
+            rows, self.rows = self.rows, []
+            return _Rows(rows)
+        return _Rows([])
+
+
+class _OutboxDb:
+    """db.run(fn): fn runs inside one transaction; `in_tx` is True only while it runs."""
+
+    def __init__(self, conn):
+        self.conn, self.in_tx, self.calls = conn, False, 0
+
+    def run(self, fn, timeout_s=None):
+        self.calls += 1
+        self.in_tx = True
+        try:
+            return fn(self.conn)
+        finally:
+            self.in_tx = False
+
+
+class _RecordingPublisher:
+    def __init__(self, db, fail=False):
+        self.db, self.fail, self.seen = db, fail, []
+
+    def publish(self, key, body, *, message_id, event_type):
+        import threading
+        self.seen.append((message_id, self.db.in_tx, threading.current_thread().name))
+        if self.fail:
+            from frp_platform.bus import BrokerDown
+            raise BrokerDown("AMQPHeartbeatTimeout")
+
+    def close(self):
+        pass
+
+    def pump(self, seconds):
+        pass
+
+
+ROW_A = ("6f1c2a9e-3b4d-4e5f-8a7b-9c0d1e2f3a4b", "StopMissed.v1", "trip.stop_missed.v1",
+         "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13", 2, "0c6e5d2a-4b7f-4e1a-9c3d-2f8b6a1e7d05", "{}",
+         "2026-12-18T10:00:00+00:00")
+ROW_B = ("7a2d3b0f-4c5e-4f60-9b8c-0d1e2f3a4b5c", "StopMissed.v1", "trip.stop_missed.v1",
+         "3b1f9c2e-8d47-4a6b-b0e1-5c2d7f9a6e13", 3, "1d7f6e3b-5c80-4f2b-8d4e-3a9c7b2f8e16", "{}",
+         "2026-12-18T10:00:01+00:00")
+
+
+def _relay(rows, fail=False):
+    from frp_platform.bus import OutboxRelay
+    conn = _OutboxConn(list(rows))
+    db = _OutboxDb(conn)
+    relay = OutboxRelay(db, "amqp://unused")
+    relay.publisher = _RecordingPublisher(db, fail)
+    return relay, db, conn
+
+
+def _capture(fn):
+    seen = []
+    handler = logging.Handler()
+    handler.emit = lambda record: seen.append(json.loads(JsonFormatter().format(record)))
+    bus_log = logging.getLogger("frp.bus")
+    bus_log.addHandler(handler)
+    try:
+        fn()
+    finally:
+        bus_log.removeHandler(handler)
+    return seen
+
+
+def test_event_not_published_keeps_trip_id_route_version_and_request_id():
+    """The broker is down: the outage line must still link the event to the trip and to the
+    driver's request, like event_published does (a relay thread has no request context)."""
+    from frp_platform.bus import BrokerDown
+    relay, _, conn = _relay([ROW_A], fail=True)
+
+    def once():
+        with pytest.raises(BrokerDown):
+            relay.once()
+    lines = [line for line in _capture(once) if line["message"] == "event_not_published"]
+    assert len(lines) == 1, lines
+    line = lines[0]
+    assert line["event_id"] == ROW_A[0] and line["error_type"] == "BrokerDown"
+    assert line["trip_id"] == ROW_A[3]
+    assert line["route_version"] == 2
+    assert line["request_id"] == ROW_A[5]
+    assert any("last_error" in sql for sql, _ in conn.statements)  # the row stays unpublished
+
+
+def test_relay_publishes_outside_any_db_transaction_from_its_own_thread():
+    """Codex D5: the relay published INSIDE db.run, in a DB pool thread. A frozen broker held the
+    transaction open (idle in transaction), db.run gave up after 10 s with a false
+    database_unavailable, and the relay thread closed the Publisher while the pool thread was
+    still publishing on it. Now: claim (short tx) → publish (no tx, relay thread) → mark (short tx)."""
+    import threading
+    relay, db, conn = _relay([ROW_A, ROW_B])
+    assert relay.once() == 2
+    me = threading.current_thread().name
+    assert [(mid, in_tx) for mid, in_tx, _ in relay.publisher.seen] == [(ROW_A[0], False), (ROW_B[0], False)]
+    assert {name for _, _, name in relay.publisher.seen} == {me}
+    assert db.calls == 2  # claim, then mark
+    claim, mark = conn.statements[0][0], conn.statements[-1][0]
+    assert claim.startswith("UPDATE outbox SET claimed_until = now()") and "FOR UPDATE SKIP LOCKED" in claim
+    assert "published_at IS NULL" in claim and "claimed_until < now()" in claim
+    assert mark.startswith("UPDATE outbox SET published_at = now()") and "claimed_until = NULL" in mark
+    assert "published_at IS NULL" in mark  # conditional: a row published by someone else stays as is
+    claim_id = conn.statements[0][1][1]
+    assert "claim_id = %s" in claim and "claim_id = %s" in mark and conn.statements[-1][1][-1] == claim_id
+
+
+def test_relay_failure_releases_the_claim_and_keeps_the_row():
+    from frp_platform.bus import BrokerDown
+    relay, db, conn = _relay([ROW_A, ROW_B], fail=True)
+    with pytest.raises(BrokerDown):
+        relay.once()
+    assert [in_tx for _, in_tx, _ in relay.publisher.seen] == [False]  # stops at the first failure
+    failed = [sql for sql, params in conn.statements if "last_error = %s" in sql]
+    assert failed and "claimed_until = NULL" in failed[0]
+    released = [params for sql, params in conn.statements if sql.startswith("UPDATE outbox SET claimed_until = NULL")]
+    assert released and ROW_B[0] in released[0][0]  # the unsent rest is released for the next round
+
+
+# --- problem titles of dependency failures (B7 #8, found by make faults) ----------------------
+@pytest.mark.parametrize("status, code, ptype, title", [
+    (504, "routing_timeout", "/v1/problems/dependency-timeout", "Сервис маршрутов не ответил вовремя"),
+    (504, "vehicle_timeout", "/v1/problems/dependency-timeout", "Сервис автомобилей не ответил вовремя"),
+    (504, "partial_dependency_timeout", "/v1/problems/dependency-timeout", "Часть проверок не завершилась вовремя"),
+    (502, "routing_error", "/v1/problems/dependency-error", "Сервис маршрутов ответил ошибкой"),
+    (502, "partial_dependency_failure", "/v1/problems/dependency-error", "Часть проверок завершилась ошибкой"),
+    (409, "version_conflict", "/v1/problems/conflict", "Конфликт состояния"),
+])
+def test_dependency_and_conflict_problems_are_not_internal_errors(status, code, ptype, title):
+    """contracts/README.md section 4 and the OpenAPI example plans-post-routing-timeout-504:
+    /v1/problems/internal ("Внутренняя ошибка") is only 500 internal_error. A routing timeout
+    shown to the driver as an internal error hides that a dependency is down."""
+    from frp_platform.errors import problem_response
+    body = json.loads(problem_response(status, code, "detail", "/v1/plans").body)
+    assert (body["type"], body["title"], body["status"], body["code"]) == (ptype, title, status, code)
+
+
+def test_contract_example_504_matches_the_platform_problem():
+    from frp_platform.errors import problem_response
+    example = json.load(open("/contracts/examples/plans-post-routing-timeout-504.json", encoding="utf-8"))
+    want = example["response"]["body"]
+    body = json.loads(problem_response(504, want["code"], want["detail"], want["instance"]).body)
+    assert {k: body[k] for k in ("type", "title", "status", "detail", "instance", "code")} == \
+        {k: want[k] for k in ("type", "title", "status", "detail", "instance", "code")}
+
+
+def test_relay_any_publish_error_is_recorded_and_releases_the_claim():
+    """make faults F3c on the first D5 fix: connecting to a frozen broker raised pika's
+    AMQPConnectorStackTimeout, which is not an AMQPError; it escaped the relay round, the mark
+    step never ran and the claimed rows waited for the 60 s lease with publish_attempts = 0."""
+    from frp_platform.bus import BrokerDown
+
+    class StackTimeout(Exception):  # stands for pika's AMQPConnectorStackTimeout
+        pass
+
+    relay, db, conn = _relay([ROW_A, ROW_B])
+
+    def boom(*a, **kw):
+        raise StackTimeout("connection stack timeout")
+    relay.publisher.publish = boom
+    with pytest.raises(BrokerDown):
+        relay.once()
+    failed = [(sql, params) for sql, params in conn.statements if "last_error = %s" in sql]
+    assert failed and failed[0][1][0] == "StackTimeout" and "claimed_until = NULL" in failed[0][0]
+    released = [params for sql, params in conn.statements if sql.startswith("UPDATE outbox SET claimed_until = NULL")]
+    assert released and ROW_B[0] in released[0][0]

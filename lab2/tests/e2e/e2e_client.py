@@ -665,5 +665,6 @@ def summary():
 
 STEPS = {f.__name__: f for f in (setup, persist, miss_v2, duplicate_v2, miss_v3, after_crash, converge, late,
                                  dlq, fail_v4, retry_v5, manual_create, manual_wait, manual_apply, manual_order_a, race_create, race_before, race_after, off_route, summary)}
-STEPS[os.environ["E2E_STEP"]]()
-sys.exit(1 if FAILED else 0)
+if __name__ == "__main__":  # lab2/tests/faults/faults_client.py imports the helpers
+    STEPS[os.environ["E2E_STEP"]]()
+    sys.exit(1 if FAILED else 0)

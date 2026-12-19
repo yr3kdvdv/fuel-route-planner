@@ -75,9 +75,9 @@ Planner запрашивает коридор **без** фильтра топл
 Асинхронный вход — StopMissed.v1, выход — PlanReady.v1 (см. [ADR 0002](../docs/adr/0002-recalculation.md)). Все вызовы planner → vehicle при пересчёте идут с `X-On-Behalf-Of = owner_sub` из события.
 
 **Таймауты и бюджет (учебные).** Худший случай укладывается в общий бюджет 8 с:
-- planner → routing: 3 с на вызов;
-- planner → vehicle и catalog: 2 с, вызовы параллельные;
-- объезды: одна волна, не более 4 параллельных пакетов `/internal/v1/detours`;
+- сначала параллельно planner → vehicle (2 с) и planner → routing `/internal/v1/routes` (3 с): до 3 с;
+- затем planner → catalog, коридор: 2 с;
+- затем одна волна объездов: не более 4 параллельных пакетов `/internal/v1/detours`, 3 с;
 - итого 3 + 2 + 3 = 8 с.
 
 **Запрос `POST /v1/plans`:** `origin`, `destination` (`{lat, lon}`), `departure_at`, `vehicle_id` **или** `vehicle {fuel_type, tank_l, consumption_l_per_100km}`, `fuel` (`{"fuel_l"}` | `{"fuel_pct"}` | `{"full_tank": true}`), `reserve_l`, `max_detour_min`, необязательно `corridor_buffer_m` (по умолчанию 2000). Поле `owner_id` запрещено (400).

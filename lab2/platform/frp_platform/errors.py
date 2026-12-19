@@ -10,10 +10,28 @@ TITLES = {
     401: ("/v1/problems/unauthorized", "Требуется вход"),
     403: ("/v1/problems/forbidden", "Недостаточно прав"),
     404: ("/v1/problems/not-found", "Ресурс не найден"),
+    409: ("/v1/problems/conflict", "Конфликт состояния"),
     422: ("/v1/problems/validation", "Неверные данные"),
     500: ("/v1/problems/internal", "Внутренняя ошибка"),
+    502: ("/v1/problems/dependency-error", "Сервис-зависимость ответил ошибкой"),
     503: ("/v1/problems/service-unavailable", "Сервис временно недоступен"),
+    504: ("/v1/problems/dependency-timeout", "Сервис-зависимость не ответил вовремя"),
 }
+# 502/504 name the dependency by the code prefix, as the contract example does
+# ("routing_timeout" → "Сервис маршрутов не ответил вовремя"). Before B7 (#8) these statuses
+# had no entry and fell back to 500 "Внутренняя ошибка": a routing outage looked like a bug.
+_DEPENDENCY = {"routing": "Сервис маршрутов", "catalog": "Каталог АЗС", "vehicle": "Сервис автомобилей",
+               "planner": "Планировщик", "osrm": "Дорожный движок", "partial": "Часть проверок"}
+
+
+def _title(status: int, code: str) -> tuple[str, str]:
+    ptype, title = TITLES.get(status, TITLES[500])
+    who = _DEPENDENCY.get(code.split("_", 1)[0]) if status in (502, 504) else None
+    if who == "Часть проверок":
+        title = who + (" не завершилась вовремя" if status == 504 else " завершилась ошибкой")
+    elif who:
+        title = who + (" не ответил вовремя" if status == 504 else " ответил ошибкой")
+    return ptype, title
 
 
 # OpenAPI description of problem+json responses: a copy of
@@ -214,7 +232,7 @@ class ProblemError(Exception):
 
 def problem_response(status: int, code: str, detail: str, instance: str, *, errors=None,
                      headers=None) -> JSONResponse:
-    ptype, title = TITLES.get(status, TITLES[500])
+    ptype, title = _title(status, code)
     body = {"type": ptype, "title": title, "status": status, "detail": detail,
             "instance": instance, "code": code, "request_id": request_id_var.get()}
     if errors:
