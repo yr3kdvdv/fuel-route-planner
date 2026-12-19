@@ -114,7 +114,13 @@ client() { stand_client faults/faults_client.py "$1" || failed="$failed $1"; }
 started() { # start times of the service containers (a restart would change them)
   for c in auth catalog vehicle routing planner trip import; do "$DOCKER" inspect -f '{{.State.StartedAt}}' "$run-$c"; done
 }
-mark_restore() { now > "$state/restore_t0"; }
+# stand_env leaves umask 077 for private files. On Linux the client (uid 10001)
+# reads these non-secret timestamps through a bind mount owned by the runner.
+write_marker() { # file name, producer (now or started)
+  "$2" > "$state/$1" || exit 1
+  chmod 644 "$state/$1" || exit 1
+}
+mark_restore() { write_marker restore_t0 now; }
 dump_logs() {
   for c in trip planner routing catalog vehicle auth import; do
     "$DOCKER" logs "$run-$c" > "$dir/now.log" 2>&1
@@ -153,16 +159,16 @@ exp_routing() {
   client routing_back
 }
 exp_db() {
-  started > "$state/started_before"
+  write_marker started_before started
   fault stop pg
   client db_down
   fault start pg; mark_restore
-  started > "$state/started_after"
+  write_marker started_after started
   client db_back
   fault pause pg
   client db_frozen
   fault unpause pg; mark_restore
-  started > "$state/started_after"
+  write_marker started_after started
   client db_back
 }
 exp_broker() {
@@ -187,7 +193,7 @@ exp_broker_compute() {
 }
 exp_broker_pause() {
   client pause_trip
-  fault pause mq; now > "$state/pause_t0"
+  fault pause mq; write_marker pause_t0 now
   client pause_during
   dump_logs
   client pause_logs
