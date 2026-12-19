@@ -1,11 +1,11 @@
 {
  "kind": "fixed-data demo (synthetic road and stations)",
  "revision": {
-  "sha": "152ca563229c28f4d8230dae8b02f001f0f116f0",
+  "sha": "1db131e1544a97a3bb998cfa40cefd8327240bb1",
   "branch": "HEAD",
   "dirty_tracked_files": 0
  },
- "started_at": "2026-12-19T19:44:23+0200",
+ "started_at": "2026-12-19T20:28:14+0200",
  "gateway": "http://127.0.0.1:8090",
  "services": [
   {
@@ -68,15 +68,15 @@
   }
  },
  "timings_s": {
-  "plan_50l_10": 0.118,
-  "plan_25l_10": 0.045,
-  "plan_25l_13": 0.045,
-  "replan_to_screen": 0.32,
+  "plan_50l_10": 0.125,
+  "plan_25l_10": 0.049,
+  "plan_25l_13": 0.048,
+  "replan_to_screen": 0.33,
   "restart": 8.4
  },
  "failure_log": [
   {
-   "timestamp": "2026-12-19T17:44:39+00:00",
+   "timestamp": "2026-12-19T18:28:36+00:00",
    "service": "gateway",
    "level": "error",
    "message": "request",
@@ -84,91 +84,91 @@
    "status": 502
   },
   {
-   "timestamp": "2026-12-19T17:44:39.834Z",
+   "timestamp": "2026-12-19T18:28:36.589Z",
    "service": "planner",
    "level": "error",
    "message": "routing_error",
    "code": "routing_error"
   },
   {
-   "timestamp": "2026-12-19T17:44:39.835Z",
+   "timestamp": "2026-12-19T18:28:36.589Z",
    "service": "planner",
    "level": "info",
    "message": "request",
-   "status": 502,
-   "path": "/v1/plans"
+   "path": "/v1/plans",
+   "status": 502
   }
  ],
  "driver_example": "«Выберите АЗС»: Учебная АЗС 200a — 28.5 км, +4 мин, останется ≈11.0 л, приезд 10:59, открыто до 22:00. Достижима: до станции 28.5 км по дорогам, при прибытии ≈11.0 л (запас 6.0 л сверх резерва 5 л), объезд 4 мин из 10, открыта в 10:59 по местному времени, после полной заправки до финиша хватит.",
  "request_chain_p3": [
   {
-   "timestamp": "2026-12-19T17:44:25+00:00",
+   "timestamp": "2026-12-19T18:28:16+00:00",
    "service": "gateway",
    "level": "info",
    "message": "request",
-   "path": "/v1/trips/id:934987c0/positions",
+   "path": "/v1/trips/id:b134577a/positions",
    "status": 202
   },
   {
-   "timestamp": "2026-12-19T17:44:25.946Z",
+   "timestamp": "2026-12-19T18:28:16.769Z",
    "service": "trip",
    "level": "info",
    "message": "stop_missed trigger=stop_missed missed=st-node-170 behind=4",
-   "route_version": 2,
-   "code": "stop_missed"
+   "code": "stop_missed",
+   "route_version": 2
   },
   {
-   "timestamp": "2026-12-19T17:44:25.947Z",
+   "timestamp": "2026-12-19T18:28:16.769Z",
    "service": "trip",
    "level": "info",
    "message": "request",
-   "path": "/v1/trips/id:934987c0/positions",
-   "status": 202
+   "status": 202,
+   "path": "/v1/trips/id:b134577a/positions"
   },
   {
-   "timestamp": "2026-12-19T17:44:25.951Z",
-   "service": "planner",
-   "level": "info",
-   "message": "replan_started attempt=1 trigger=stop_missed missed=st-node-170",
-   "route_version": 2,
-   "code": "replan_started"
-  },
-  {
-   "timestamp": "2026-12-19T17:44:25.951Z",
+   "timestamp": "2026-12-19T18:28:16.773Z",
    "service": "trip",
    "level": "info",
    "message": "event_published StopMissed.v1",
    "route_version": 2
   },
   {
-   "timestamp": "2026-12-19T17:44:25.979Z",
+   "timestamp": "2026-12-19T18:28:16.774Z",
    "service": "planner",
    "level": "info",
-   "message": "plan_created plan_id=id:37bf0952 status=stop_required candidates=7 excluded=4 unchecked=0 completeness=complete",
+   "message": "replan_started attempt=1 trigger=stop_missed missed=st-node-170",
+   "code": "replan_started",
+   "route_version": 2
+  },
+  {
+   "timestamp": "2026-12-19T18:28:16.802Z",
+   "service": "planner",
+   "level": "info",
+   "message": "plan_created plan_id=id:9895fc53 status=stop_required candidates=7 excluded=4 unchecked=0 completeness=complete",
    "code": "stop_required"
   },
   {
-   "timestamp": "2026-12-19T17:44:25.981Z",
+   "timestamp": "2026-12-19T18:28:16.805Z",
    "service": "planner",
    "level": "info",
-   "message": "replan_stored plan_id=id:37bf0952 status=stop_required attempt=1",
-   "route_version": 2,
-   "code": "stop_required"
+   "message": "replan_stored plan_id=id:9895fc53 status=stop_required attempt=1",
+   "code": "stop_required",
+   "route_version": 2
   },
   {
-   "timestamp": "2026-12-19T17:44:25.984Z",
+   "timestamp": "2026-12-19T18:28:16.808Z",
    "service": "planner",
    "level": "info",
    "message": "event_published PlanReady.v1",
    "route_version": 2
   },
   {
-   "timestamp": "2026-12-19T17:44:25.987Z",
+   "timestamp": "2026-12-19T18:28:16.812Z",
    "service": "trip",
    "level": "info",
-   "message": "plan_ready_applied status=ready plan_id=id:37bf0952 attempt=1",
-   "route_version": 2,
-   "code": "applied"
+   "message": "plan_ready_applied status=ready plan_id=id:9895fc53 attempt=1",
+   "code": "applied",
+   "route_version": 2
   }
  ],
  "scheme": {
@@ -466,24 +466,28 @@
   "gps": [
    {
     "seq": 1,
+    "label": "P1",
     "lat": 45.723548,
     "lon": 26.8549069,
     "result": "accepted"
    },
    {
     "seq": 2,
+    "label": "P1′",
     "lat": 45.7048044,
     "lon": 26.8533453,
     "result": "noise"
    },
    {
     "seq": 3,
+    "label": "P2",
     "lat": 45.7108286,
     "lon": 26.8484713,
     "result": "accepted"
    },
    {
     "seq": 4,
+    "label": "P3",
     "lat": 45.7065887,
     "lon": 26.8463267,
     "result": "accepted"
@@ -544,9 +548,9 @@
   }
  },
  "ids": {
-  "trip": "trip:934987c0",
-  "plan_25": "plan:85b21144",
-  "vehicle": "vehicle:8c2781c2"
+  "trip": "trip:b134577a",
+  "plan_25": "plan:e3dd1178",
+  "vehicle": "vehicle:96331ca0"
  },
  "steps": [
   {
@@ -640,9 +644,9 @@
   {
    "id": "A2",
    "title": "второй водитель читает чужой план",
-   "input": "GET /v1/plans/{план A} токеном B",
-   "expected": "404 plan_not_found",
-   "actual": "404 plan_not_found",
+   "input": "GET /v1/plans/{план A} и /v1/plans/{несуществующий} токеном B",
+   "expected": "оба 404 plan_not_found, тела равны без request_id и instance (instance — запрошенный путь)",
+   "actual": "404 plan_not_found; 404 plan_not_found; равны: True",
    "ok": true
   },
   {
@@ -657,8 +661,8 @@
    "id": "A3",
    "title": "чужая поездка",
    "input": "GET /v1/trips/{поездка A} токеном B; несуществующая токеном A",
-   "expected": "404 trip_not_found, ответы неразличимы",
-   "actual": "404 trip_not_found; 404 trip_not_found; равны без request_id: True",
+   "expected": "оба 404 trip_not_found, тела равны без request_id и instance",
+   "actual": "404 trip_not_found; 404 trip_not_found; равны: True",
    "ok": true
   },
   {
@@ -690,7 +694,7 @@
    "title": "актуальный план после пересчёта",
    "input": "GET /v1/trips/{id} (опрос клиента)",
    "expected": "awaiting_selection v2 «Выберите АЗС», новые варианты от текущей позиции",
-   "actual": "awaiting_selection v2 «Выберите АЗС» за 0.32 с; ['st-node-2001', 'st-node-2002', 'st-node-210', 'st-node-230', 'st-node-2857', 'st-node-240', 'st-node-260']",
+   "actual": "awaiting_selection v2 «Выберите АЗС» за 0.33 с; ['st-node-2001', 'st-node-2002', 'st-node-210', 'st-node-230', 'st-node-2857', 'st-node-240', 'st-node-260']",
    "ok": true
   },
   {
@@ -702,11 +706,27 @@
    "ok": true
   },
   {
+   "id": "E0",
+   "title": "отрицательный контроль: событие не доставлено",
+   "input": "тот же StopMissed v2 на ключ без очереди demo.unbound.v1",
+   "expected": "routed=false; обработки нет — проверка E1 на таком входе не прошла бы",
+   "actual": "routed=False; duplicate_stop_missed 0→0, PlanReady переотправлен False, duplicate_plan_ready 0→0; plan_requests [['2', 'ready', '1']], planner outbox 1, plan_applications [['2', 'ready']], API прежний True",
+   "ok": true
+  },
+  {
+   "id": "E1a",
+   "title": "контроль: доставлено, но ещё не обработано (planner на паузе)",
+   "input": "тот же event_id 1d40f6f4… на trip.stop_missed.v1",
+   "expected": "routed=true, обработок 0 — сохранённое состояние ещё не успех",
+   "actual": "routed=True; duplicate_stop_missed 0→0, PlanReady переотправлен False, duplicate_plan_ready 0→0; plan_requests [['2', 'ready', '1']], planner outbox 1, plan_applications [['2', 'ready']], API прежний True",
+   "ok": true
+  },
+  {
    "id": "E1",
-   "title": "повторная доставка StopMissed v2",
-   "input": "тот же event_id e97a4e99…, routed=True",
-   "expected": "planner: 1 запрос v2 attempt 1, 1 PlanReady; trip: 1 применение; ответ API не изменился",
-   "actual": "plan_requests [['2', 'ready', '1']]; planner outbox 1; plan_applications [['2', 'ready']]; inbox [['2', 'applied']]; API равен: True",
+   "title": "повторная доставка StopMissed v2 обработана один раз",
+   "input": "planner снят с паузы",
+   "expected": "planner: duplicate_stop_missed по этому event_id +1 и повторная отправка того же PlanReady; trip: duplicate_plan_ready +1; по-прежнему 1 запрос v2 attempt 1, 1 PlanReady, 1 применение; ответ API прежний",
+   "actual": "duplicate_stop_missed 0→1, PlanReady переотправлен True, duplicate_plan_ready 0→1; plan_requests [['2', 'ready', '1']], planner outbox 1, plan_applications [['2', 'ready']], API прежний True",
    "ok": true
   },
   {
@@ -722,7 +742,7 @@
    "title": "planner без routing",
    "input": "POST /v1/plans при остановленном routing",
    "expected": "502 routing_error за < 8 с, request_id в ответе, без stack trace и адресов",
-   "actual": "502 routing_error за 0.057 с, «Сервис маршрутов недоступен или ответил ошибкой. Не удалось рассчитать маршрут.», request_id совпал: True",
+   "actual": "502 routing_error за 0.061 с, «Сервис маршрутов недоступен или ответил ошибкой. Не удалось рассчитать маршрут.», request_id совпал: True",
    "ok": true
   },
   {
@@ -751,7 +771,7 @@
   }
  ],
  "summary": {
-  "passed": 25,
+  "passed": 27,
   "failed": []
  }
 }

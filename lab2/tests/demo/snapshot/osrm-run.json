@@ -2,11 +2,11 @@
  "kind": "real data: local OSRM graph + real OSM stations (ODbL, © OpenStreetMap contributors)",
  "title": "Fuel Route Planner · реальный маршрут Яссы → Бухарест (локальный OSRM)",
  "revision": {
-  "sha": "152ca563229c28f4d8230dae8b02f001f0f116f0",
+  "sha": "1db131e1544a97a3bb998cfa40cefd8327240bb1",
   "branch": "HEAD",
   "dirty_tracked_files": 0
  },
- "started_at": "2026-12-19T19:44:52+0200",
+ "started_at": "2026-12-19T20:28:48+0200",
  "gateway": "http://127.0.0.1:8091",
  "graph": {
   "name": "iasi-bucuresti.osrm",
@@ -21,10 +21,10 @@
   "trip": "200 {\"broker\": \"up\", \"database\": \"up\"}"
  },
  "timings_s": {
-  "import": 43.5,
-  "plan_50l_10": 1.426,
-  "plan_25l_10": 1.41,
-  "plan_25l_13": 1.391
+  "import": 43.7,
+  "plan_50l_10": 1.526,
+  "plan_25l_10": 1.504,
+  "plan_25l_13": 1.489
  },
  "import": {
   "status": "succeeded",
@@ -201,7 +201,7 @@
  "driver_example": "OMV (OMV) — 6.2 км, +0 мин, останется ≈24.6 л, приезд 08:09, график неизвестен. Достижима: до станции 6.2 км по дорогам, при прибытии ≈24.6 л (запас 19.6 л сверх резерва 5 л), объезд 0 мин из 10, график неизвестен: в источнике нет разобранных часов работы, уточните перед поездкой, после полной заправки до финиша хватит.",
  "failure_log": [
   {
-   "timestamp": "2026-12-19T17:45:42+00:00",
+   "timestamp": "2026-12-19T18:29:39+00:00",
    "service": "gateway",
    "level": "error",
    "message": "request",
@@ -209,34 +209,34 @@
    "status": 502
   },
   {
-   "timestamp": "2026-12-19T17:45:42.539Z",
+   "timestamp": "2026-12-19T18:29:39.591Z",
    "service": "routing",
    "level": "error",
    "message": "osrm_error",
    "code": "osrm_error"
   },
   {
-   "timestamp": "2026-12-19T17:45:42.540Z",
+   "timestamp": "2026-12-19T18:29:39.591Z",
    "service": "routing",
    "level": "info",
    "message": "request",
-   "path": "/internal/v1/routes",
-   "status": 502
+   "status": 502,
+   "path": "/internal/v1/routes"
   },
   {
-   "timestamp": "2026-12-19T17:45:42.540Z",
+   "timestamp": "2026-12-19T18:29:39.592Z",
    "service": "planner",
    "level": "error",
    "message": "routing_error",
    "code": "routing_error"
   },
   {
-   "timestamp": "2026-12-19T17:45:42.540Z",
+   "timestamp": "2026-12-19T18:29:39.592Z",
    "service": "planner",
    "level": "info",
    "message": "request",
-   "path": "/v1/plans",
-   "status": 502
+   "status": 502,
+   "path": "/v1/plans"
   }
  ],
  "scheme": {
@@ -2443,7 +2443,7 @@
   ]
  },
  "ids": {
-  "plan_25": "plan:ede93621"
+  "plan_25": "plan:6eba188a"
  },
  "steps": [
   {
@@ -2459,7 +2459,7 @@
    "title": "импорт региона romania",
    "input": "POST /v1/imports {region: romania, source: geofabrik} от администратора",
    "expected": "202, затем succeeded; станции переданы в catalog",
-   "actual": "202 → succeeded за 43.5 с; stats {'seen': 3028, 'created': 2071, 'updated': 0, 'unchanged': 0, 'invalid': 957, 'fuel_inferred': 1426, 'deleted': 0, 'delivered': 2071}; данные OSM на 2026-12-18T21:21:19Z",
+   "actual": "202 → succeeded за 43.7 с; stats {'seen': 3028, 'created': 2071, 'updated': 0, 'unchanged': 0, 'invalid': 957, 'fuel_inferred': 1426, 'deleted': 0, 'delivered': 2071}; данные OSM на 2026-12-18T21:21:19Z",
    "ok": true
   },
   {
@@ -2475,7 +2475,7 @@
    "title": "полный бак 50 л",
    "input": "Яссы → Бухарест, бензин 50 л, 7 л/100 км, резерв 5 л",
    "expected": "reachable_without_stop (маршрут короче 642.9 км)",
-   "actual": "reachable_without_stop, 68 АЗС для просмотра, полнота complete, 1.426 с",
+   "actual": "reachable_without_stop, 68 АЗС для просмотра, полнота complete, 1.526 с",
    "ok": true
   },
   {
